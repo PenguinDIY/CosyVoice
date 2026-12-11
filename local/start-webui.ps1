@@ -19,13 +19,19 @@
 .PARAMETER ModelDir
     模型目录。默认取 $env:COSYVOICE_MODEL，再退回 <BASE>\models\Fun-CosyVoice3-0.5B。
 
+.PARAMETER Dtype
+    fp16（默认，权重转半精度，显存约减半）或 fp32（原始精度）。
+
 .EXAMPLE
     .\start-webui.ps1 -Port 50001
     .\start-webui.ps1 -ModelDir D:\models\Fun-CosyVoice3-0.5B
+    .\start-webui.ps1 -Dtype fp32
 #>
 param(
     [int]$Port = 50000,
-    [string]$ModelDir = ''
+    [string]$ModelDir = '',
+    [ValidateSet('fp16', 'fp32')]
+    [string]$Dtype = 'fp16'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,9 +84,10 @@ Write-Host "python : $Py"
 Write-Host "repo   : $RepoRoot"
 Write-Host "model  : $ModelDir"
 Write-Host "ffmpeg : $(if ($FFmpegBin) { $FFmpegBin } else { '(未找到)' })"
+Write-Host "dtype  : $Dtype"
 Write-Host "url    : http://127.0.0.1:$Port"
 Write-Host "stop   : Ctrl+C"
 Write-Host ''
 
 Set-Location $RepoRoot
-& $Py (Join-Path $RepoRoot 'webui.py') --port $Port --model_dir $ModelDir
+& $Py (Join-Path $RepoRoot 'webui.py') --port $Port --model_dir $ModelDir --dtype $Dtype

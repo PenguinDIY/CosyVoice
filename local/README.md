@@ -22,7 +22,7 @@ git submodule update --init --recursive
 # 3. 下载权重（约 5.05 GB，跳过 4 GB 用不到的文件）
 powershell -NoProfile -ExecutionPolicy Bypass -File local\download-model.ps1
 
-# 4. 启动
+# 4. 启动（默认 fp16 权重，显存约 1.7 GB）
 local\start-webui.bat
 ```
 
@@ -48,6 +48,7 @@ local\start-webui.bat
 | `bench.py` | fp32 vs fp16 性能与显存对比 |
 | `bench-stream.py` | 流式分块节奏基准（判断播放会不会断流） |
 | `_env.py` | 共享路径解析（`COSYVOICE_ROOT` / `COSYVOICE_MODEL` 可覆盖） |
+| `half.py` | 把 llm/flow/hift 权重转 fp16（真省显存，非 autocast） |
 | `patches/webui-cosyvoice3.patch` | `webui.py` 全部改动的补丁留档 |
 
 ## 目录布局假设
@@ -120,6 +121,8 @@ curl -N -X POST http://127.0.0.1:50000/api/tts \
 | 3 | 新增 `save_speaker` / `refresh_spk_choices` / `is_saved_zero_shot` | 新功能：音色持久化与下拉实时刷新 |
 | 4 | 「预训练音色」分支区分已保存音色 / SFT 音色 | 新功能：复刻音色可复用，无需每次传音频 |
 | 5 | 输入框标签改写、新增音色名称/保存/刷新控件 | 易用性 |
+| 6 | `--dtype fp16/fp32`：默认 fp16，权重转半精度（峰值显存 1.71 GB，RTF 0.78） | 性能 |
+| 7 | 固定 `torch → onnxruntime → gradio` 导入顺序 + `add_dll_directory` | 修 bug：否则 onnxruntime-gpu 导入崩溃 |
 
 补丁可独立重放：
 
@@ -135,6 +138,8 @@ git apply local\patches\webui-cosyvoice3.patch
 | 依赖 | 42 → 32 项：torch 改 cu128、去掉 tensorrt/deepspeed/onnxruntime-gpu、whisper 单独装 |
 | 模型文件 | 19 → 13 个（9.08 → 5.05 GB） |
 | 环境 | 多要求 ffmpeg（含 ffprobe），用于流式播放 |
+| 依赖 | `onnxruntime` 换成 `onnxruntime-gpu` 1.22.0，speech_tokenizer 快 12 倍 |
+| 精度 | 默认 fp16 权重 + autocast：显存 1.71 GB（上游 3.33 GB），RTF 0.78 |
 | 子模块 | Matcha-TTS 源码引用，不 pip 安装（避免 MSVC 编译） |
 
 ## 已知限制

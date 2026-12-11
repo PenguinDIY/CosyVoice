@@ -48,8 +48,9 @@ Fun-CosyVoice3 是 0.5B 参数的生成式 TTS，基于 LLM + Flow Matching + �
 | 模型加载（冷启动） | ≈ 50 秒 |
 | 非流式 RTF（热） | **0.84**（6.04 s 音频耗时 5.06 s） |
 | 非流式 RTF（首次） | 0.95（含 CUDA kernel 预热） |
-| 峰值显存（fp32） | **3.34 GB** |
-| 峰值显存（fp16） | 4.23 GB，RTF 0.81（收益小，默认不用） |
+| 峰值显存（fp16 权重，默认） | **1.71 GB** |
+| 峰值显存（fp32 权重） | 3.33 GB |
+| RTF（fp16 权重） | 0.78 |
 | 流式首块延迟 | 2.69–3.40 秒 |
 | 流式整体 RTF | ≈ 0.93（余量仅 7%，见 9.2） |
 
@@ -80,6 +81,7 @@ Fun-CosyVoice3 是 0.5B 参数的生成式 TTS，基于 LLM + Flow Matching + �
 | 包管理 | Miniconda（便携安装） | 需要 conda 管理 pynini 类二进制包 |
 | Git | 2.x | 拉取仓库与子模块 |
 | ffmpeg | 含 **ffprobe** | Gradio 流式播放必需，见 9.5 |
+| onnxruntime-gpu | 1.22.0 | speech_tokenizer 走 GPU 快 12 倍；CPU 版见 9.10 |
 
 **不需要**：Visual Studio Build Tools、CUDA Toolkit、cuDNN 手动安装（torch 轮子自带）。
 
@@ -244,7 +246,7 @@ Expand-Archive matcha.zip -DestinationPath .
 
 ### 4.4 安装依赖
 
-**不要直接用官方 `requirements.txt`**，它有三处会失败：`torch==2.3.1`（不支持 sm_120）、`onnxruntime-gpu`（Windows 无合适轮子）、`openai-whisper`（新版 setuptools 缺 `pkg_resources`）。
+**不要直接用官方 `requirements.txt`**，它有三处会失败：`torch==2.3.1`（不支持 sm_120）、`onnxruntime`（CPU 版，无法启用 CUDAExecutionProvider）、`openai-whisper`（新版 setuptools 缺 `pkg_resources`）。注：`onnxruntime-gpu` 在 Windows 有可用的 cp310 轮子，本分支已改用 GPU 版，见 4.4 附注。
 
 使用 `local\requirements-win.txt`（已剔除上述三项并保留其余版本锁定），然后单独处理：
 
@@ -264,6 +266,16 @@ $idx = '-i','https://pypi.tuna.tsinghua.edu.cn/simple/','--trusted-host','pypi.t
 ```
 
 **关于 pynini**：官方 README 要求 `conda install pynini`，那是给旧版 `WeTextProcessing` 用的。当前版本已改用 `wetext`（kaldifst 后端），**不需要 pynini，也不需要 MSVC**，这是 Windows 部署最大的简化。
+
+**关于 onnxruntime-gpu**：`speech_tokenizer_v3.onnx` 是本流程最重的 CPU 环节，实测 GPU 比 CPU 快 12 倍（0.40 s → 0.03 s）：
+
+```powershell
+& $py -m pip uninstall -y onnxruntime
+& $py -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple/ onnxruntime-gpu==1.22.0
+```
+
+装完必须保证 **torch → onnxruntime → gradio** 的导入顺序，否则 import 会报
+`ImportError: DLL load failed ... 初始化例程失败`（原因见 9.11）。本分支的 `webui.py` 已固定该顺序。
 
 ### 4.5 下载模型权重
 
@@ -369,6 +381,31 @@ $env:PYTHONUTF8='1'
 对照第 1.3 节数值，偏差 >30% 说明显存被占用或驱动异常。
 
 ---
+
+### 5.5 精度与显存
+
+默认以 **fp16 权重**运行（`--dtype fp16`），实测对比：
+
+| 配置 | 峰值显存 | RTF | 说明 |
+|---|---|---|---|
+| fp32 权重，无 autocast | 3.33 GB | 0.84 | 上游默认 |
+| fp32 权重 + autocast | 4.20 GB | 0.97 | **反直觉：更费显存** |
+| **fp16 权重 + autocast** | **1.71 GB** | **0.78** | 本分支默认 |
+
+> **为什么上游的 `fp16=True` 不省显存**：它只开 `torch.cuda.amp.autocast`，权重仍是 fp32 常驻；autocast 额外产生 fp16 权重副本与更大的 kernel workspace，所以显存反而上升。要真省必须把模块自身转半精度——本分支的 `local/half.py` 就是做这件事，且**必须同时保留 autocast**，否则前端产出的 fp32 特征与 fp16 权重做 matmul 会报 dtype 不匹配。
+
+切换方式：
+
+```powershell
+# 默认 fp16
+local\start-webui.bat
+# 回退原始精度
+local\start-webui.bat -Dtype fp32
+# 或直接给 webui.py
+& $py webui.py --port 50000 --model_dir <模型> --dtype fp32
+```
+
+音质影响：fp16 与 fp32 在同一随机种子下用 whisper-small 转写比对，字符错误率处于同一量级（16% vs 12%，单句差异含采样随机性）。若用于对音质极敏感的成品配音，建议用 `--dtype fp32` 并人工抽检。
 
 ## 6. 使用指南
 
@@ -762,7 +799,7 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv -l 
 ### 9.8 显存不足 / CUDA OOM
 
 - 关闭 `load_vllm`（本机禁开，需 14 GB）；
-- 用 fp32 而非 fp16（反直觉，但 fp16 峰值 4.23 GB > fp32 3.34 GB）；
+- 默认已用 fp16 权重（1.71 GB），切回 fp32 会涨到 3.33 GB，见 5.5；
 - 缩短单段文本、关闭流式；
 - 确认没有其他进程占用显存：`nvidia-smi --query-compute-apps=pid,used_memory --format=csv`。
 
@@ -775,6 +812,34 @@ WARNING synthesis text ... too short than prompt text ..., this may lead to bad 
 合成文本比参考文本还短时出现，音质可能下降。属正常提示，不影响使用。
 
 ---
+
+### 9.10 speech_tokenizer 未使用 GPU
+
+**现象**：启动日志出现
+
+```
+Specified provider 'CUDAExecutionProvider' is not in available provider names.
+Available providers: 'AzureExecutionProvider, CPUExecutionProvider'
+```
+
+**原因**：装了 CPU 版 `onnxruntime`。`speech_tokenizer_v3.onnx`（0.9 GB）是流程里最重的 CPU 环节。
+
+**处理**：换 `onnxruntime-gpu`（见 4.4 附注），并保证导入顺序（见 9.11）。实测 0.40 s → 0.03 s。
+注意 `campplus.onnx` 保持 CPU 即可——它只有 27 MB、单次 13 ms，放到 GPU 反而因 kernel 启动开销略慢（实测 13.6 ms → 15.6 ms）。
+
+### 9.11 `ImportError: DLL load failed ... 初始化例程失败`
+
+**现象**：装了 onnxruntime-gpu 后启动即崩，报 `onnxruntime_pybind11_state` 加载失败。
+
+**原因**：**gradio 先于 onnxruntime 导入**。实测导入顺序决定成败：
+
+| 顺序 | 结果 |
+|---|---|
+| `torch → onnxruntime → gradio` | ✅ |
+| `gradio → torch → onnxruntime` | ❌ |
+| `gradio → onnxruntime` | ❌ |
+
+**处理**：`webui.py` 顶部已固定为 `torch → onnxruntime → gradio`。自己写脚本时也要遵守，或在 `import gradio` 之前先 `import onnxruntime`。另外需把 `torch/lib` 加入 DLL 搜索路径（`os.add_dll_directory`），否则 GPU provider 找不到 cuDNN。
 
 ## 10. 补丁清单（webui.py）
 
@@ -844,7 +909,7 @@ WARNING synthesis text ... too short than prompt text ..., this may lead to bad 
 ```
 python          3.10.22
 torch           2.8.0+cu128        torchaudio 2.8.0+cu128
-numpy           1.26.4             onnxruntime 1.18.0
+numpy           1.26.4             onnxruntime-gpu 1.22.0
 transformers    4.51.3             tokenizers 0.21.4
 gradio          5.4.0              gradio-client 1.4.2
 modelscope      1.20.0             huggingface-hub 0.36.2

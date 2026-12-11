@@ -14,13 +14,29 @@
 import os
 import sys
 import argparse
-import gradio as gr
 import numpy as np
 import torch
 import torchaudio
 import random
 import librosa
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# onnxruntime-gpu 需要能找到 torch 自带的 CUDA/cuDNN DLL；
+# 在 Windows 上把 torch/lib 加入 DLL 搜索路径，否则 import 会报“DLL 初始化例程失败”。
+if os.name == 'nt':
+    _torch_lib = os.path.join(os.path.dirname(torch.__file__), 'lib')
+    if os.path.isdir(_torch_lib):
+        try:
+            os.add_dll_directory(_torch_lib)
+        except (AttributeError, OSError):
+            pass
+
+# 必须先于 gradio 导入 onnxruntime：gradio 会加载与 ORT 冲突的 DLL，
+# 之后 import onnxruntime 会稳定失败（ImportError: DLL init routine failed）。
+# 顺序固定为 torch -> onnxruntime -> gradio。
+import onnxruntime  # noqa: E402  isort:skip
+import gradio as gr  # noqa: E402  isort:skip
+
 sys.path.append('{}/third_party/Matcha-TTS'.format(ROOT_DIR))
 sys.path.append('{}/local'.format(ROOT_DIR))
 from cosyvoice.cli.cosyvoice import AutoModel
@@ -243,8 +259,21 @@ if __name__ == '__main__':
                         type=str,
                         default='pretrained_models/CosyVoice2-0.5B',
                         help='local path or modelscope repo id')
+    parser.add_argument('--dtype',
+                        type=str,
+                        default='fp16',
+                        choices=['fp16', 'fp32'],
+                        help='fp16 = 权重转半精度（省显存，需配合 autocast）；fp32 = 原始精度')
     args = parser.parse_args()
-    cosyvoice = AutoModel(model_dir=args.model_dir)
+    # fp16 必须同时开启 autocast，否则 fp32 特征与 fp16 权重 matmul 会 dtype 不匹配
+    cosyvoice = AutoModel(model_dir=args.model_dir, fp16=(args.dtype == 'fp16'))
+    if args.dtype == 'fp16':
+        try:
+            from half import to_half
+            done = to_half(cosyvoice)
+            logging.info('半精度权重已启用: %s（峰值显存约减半）', done)
+        except Exception as exc:                                  # noqa: BLE001
+            logging.warning('半精度转换失败，回退 fp32 权重: %s', exc)
 
     sft_spk = cosyvoice.list_available_spks()
     if len(sft_spk) == 0:

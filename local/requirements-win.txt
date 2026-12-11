@@ -20,7 +20,8 @@ networkx==3.1
 numpy==1.26.4
 omegaconf==2.3.0
 onnx==1.16.0
-onnxruntime==1.18.0
+# GPU 版：speech_tokenizer 在 GPU 上快 12 倍（0.40s -> 0.03s），CPU 版无法启用 CUDAExecutionProvider
+onnxruntime-gpu==1.22.0
 protobuf==4.25
 pyarrow==18.1.0
 pydantic==2.7.0
