@@ -27,10 +27,10 @@ from cosyvoice.utils.file_utils import logging
 from cosyvoice.utils.common import set_all_random_seed
 
 inference_mode_list = ['预训练音色', '3s极速复刻', '跨语种复刻', '自然语言控制']
-instruct_dict = {'预训练音色': '1. 选择预训练音色\n2. 点击生成音频按钮',
+instruct_dict = {'预训练音色': '1. 选择音色（复刻后点「保存当前音色」就会出现在列表里）\n2. 点击生成音频按钮',
                  '3s极速复刻': '1. 选择prompt音频文件，或录入prompt音频，注意不超过30s，若同时提供，优先选择prompt音频文件\n2. 输入prompt文本\n3. 点击生成音频按钮',
                  '跨语种复刻': '1. 选择prompt音频文件，或录入prompt音频，注意不超过30s，若同时提供，优先选择prompt音频文件\n2. 点击生成音频按钮',
-                 '自然语言控制': '1. 选择预训练音色\n2. 输入instruct文本\n3. 点击生成音频按钮'}
+                 '自然语言控制': '1. 选择/录制prompt音频（决定音色）\n2. 输入instruct文本，如「请用广东话表达。」\n3. 点击生成音频按钮'}
 stream_mode_list = [('否', False), ('是', True)]
 max_val = 0.8
 
@@ -47,6 +47,43 @@ def change_instruction(mode_checkbox_group):
     return instruct_dict[mode_checkbox_group]
 
 
+def is_saved_zero_shot(spk_id):
+    """True if spk_id 指向一段已保存的复刻音色（存在 spk2info 里）。"""
+    if not spk_id:
+        return False
+    info = getattr(getattr(cosyvoice, 'frontend', None), 'spk2info', {}).get(spk_id)
+    return isinstance(info, dict) and 'llm_prompt_speech_token' in info
+
+
+def save_speaker(spk_name, prompt_text, prompt_wav_upload, prompt_wav_record):
+    """把当前参考音频 + 逐字稿存成一个可复用音色。"""
+    name = (spk_name or '').strip()
+    if not name:
+        return gr.update(), '**请先输入音色名称**'
+    prompt_wav = prompt_wav_upload if prompt_wav_upload is not None else prompt_wav_record
+    if prompt_wav is None:
+        return gr.update(), '**请先上传或录制参考音频**'
+    text = (prompt_text or '').strip()
+    if text == '':
+        return gr.update(), '**请先填写参考音频的逐字稿**'
+    if '<|endofprompt|>' not in text:
+        text = 'You are a helpful assistant.<|endofprompt|>' + text
+    overwrite = name in cosyvoice.frontend.spk2info
+    cosyvoice.add_zero_shot_spk(text, prompt_wav, name)
+    cosyvoice.save_spkinfo()
+    verb = '已更新音色' if overwrite else '已保存音色'
+    return (gr.update(choices=cosyvoice.list_available_spks(), value=name),
+            '**%s %s**，可在「预训练音色」中直接选用，无需再传参考音频。' % (verb, name))
+
+
+def refresh_spk_choices():
+    """页面每次加载/点刷新时重新读 spk2info，避免下拉列表停留在启动时的快照。"""
+    spks = cosyvoice.list_available_spks()
+    if len(spks) == 0:
+        spks = ['']
+    return gr.update(choices=spks, value=spks[0])
+
+
 def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, prompt_wav_upload, prompt_wav_record, instruct_text,
                    seed, stream, speed):
     if prompt_wav_upload is not None:
@@ -55,13 +92,19 @@ def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, pro
         prompt_wav = prompt_wav_record
     else:
         prompt_wav = None
-    # if instruct mode, please make sure that model is iic/CosyVoice-300M-Instruct and not cross_lingual mode
+    # instruct2 模式: instruct文本描述"怎么说", prompt音频决定"谁在说"
+    # (Fun-CosyVoice3 没有预置 SFT 音色, 必须提供 prompt 音频)
     if mode_checkbox_group in ['自然语言控制']:
         if instruct_text == '':
             gr.Warning('您正在使用自然语言控制模式, 请输入instruct文本')
             yield (cosyvoice.sample_rate, default_data)
-        if prompt_wav is not None or prompt_text != '':
-            gr.Info('您正在使用自然语言控制模式, prompt音频/prompt文本会被忽略')
+        if prompt_wav is None:
+            gr.Warning('自然语言控制需要prompt音频来指定音色，请上传或录制')
+            yield (cosyvoice.sample_rate, default_data)
+        if '<|endofprompt|>' not in instruct_text:
+            instruct_text = 'You are a helpful assistant. ' + instruct_text + '<|endofprompt|>'
+        if prompt_text != '':
+            gr.Info('自然语言控制模式只使用prompt音频的音色，prompt文本不参与')
     # if cross_lingual mode, please make sure that model is iic/CosyVoice-300M and tts_text prompt_text are different language
     if mode_checkbox_group in ['跨语种复刻']:
         if instruct_text != '':
@@ -90,14 +133,22 @@ def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, pro
         if prompt_text == '':
             gr.Warning('prompt文本为空，您是否忘记输入prompt文本？')
             yield (cosyvoice.sample_rate, default_data)
+        if '<|endofprompt|>' not in prompt_text:
+            prompt_text = 'You are a helpful assistant.<|endofprompt|>' + prompt_text
+            gr.Info('已自动为prompt文本补上 CosyVoice3 所需前缀')
         if instruct_text != '':
             gr.Info('您正在使用3s极速复刻模式，预训练音色/instruct文本会被忽略！')
 
     if mode_checkbox_group == '预训练音色':
-        logging.info('get sft inference request')
+        logging.info('get saved-speaker inference request')
         set_all_random_seed(seed)
-        for i in cosyvoice.inference_sft(tts_text, sft_dropdown, stream=stream, speed=speed):
-            yield (cosyvoice.sample_rate, i['tts_speech'].numpy().flatten())
+        if is_saved_zero_shot(sft_dropdown):
+            # 复刻后保存的音色，走 zero-shot 分支（无需再提供参考音频）
+            for i in cosyvoice.inference_zero_shot(tts_text, '', '', zero_shot_spk_id=sft_dropdown, stream=stream, speed=speed):
+                yield (cosyvoice.sample_rate, i['tts_speech'].numpy().flatten())
+        else:
+            for i in cosyvoice.inference_sft(tts_text, sft_dropdown, stream=stream, speed=speed):
+                yield (cosyvoice.sample_rate, i['tts_speech'].numpy().flatten())
     elif mode_checkbox_group == '3s极速复刻':
         logging.info('get zero_shot inference request')
         set_all_random_seed(seed)
@@ -111,7 +162,7 @@ def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, pro
     else:
         logging.info('get instruct inference request')
         set_all_random_seed(seed)
-        for i in cosyvoice.inference_instruct(tts_text, sft_dropdown, instruct_text, stream=stream, speed=speed):
+        for i in cosyvoice.inference_instruct2(tts_text, instruct_text, prompt_wav, stream=stream, speed=speed):
             yield (cosyvoice.sample_rate, i['tts_speech'].numpy().flatten())
 
 
@@ -123,11 +174,11 @@ def main():
                     [CosyVoice-300M-SFT](https://www.modelscope.cn/models/iic/CosyVoice-300M-SFT)")
         gr.Markdown("#### 请输入需要合成的文本，选择推理模式，并按照提示步骤进行操作")
 
-        tts_text = gr.Textbox(label="输入合成文本", lines=1, value="我是通义实验室语音团队全新推出的生成式语音大模型，提供舒适自然的语音合成能力。")
+        tts_text = gr.Textbox(label="输入合成文本（你想让它念的新内容）", lines=1, value="我是通义实验室语音团队全新推出的生成式语音大模型，提供舒适自然的语音合成能力。")
         with gr.Row():
             mode_checkbox_group = gr.Radio(choices=inference_mode_list, label='选择推理模式', value=inference_mode_list[0])
             instruction_text = gr.Text(label="操作步骤", value=instruct_dict[inference_mode_list[0]], scale=0.5)
-            sft_dropdown = gr.Dropdown(choices=sft_spk, label='选择预训练音色', value=sft_spk[0], scale=0.25)
+            sft_dropdown = gr.Dropdown(choices=sft_spk, label='选择音色（预训练 / 已保存）', value=sft_spk[0], scale=0.25, allow_custom_value=True)
             stream = gr.Radio(choices=stream_mode_list, label='是否流式推理', value=stream_mode_list[0][1])
             speed = gr.Number(value=1, label="速度调节(仅支持非流式推理)", minimum=0.5, maximum=2.0, step=0.1)
             with gr.Column(scale=0.25):
@@ -137,14 +188,25 @@ def main():
         with gr.Row():
             prompt_wav_upload = gr.Audio(sources='upload', type='filepath', label='选择prompt音频文件，注意采样率不低于16khz')
             prompt_wav_record = gr.Audio(sources='microphone', type='filepath', label='录制prompt音频文件')
-        prompt_text = gr.Textbox(label="输入prompt文本", lines=1, placeholder="请输入prompt文本，需与prompt音频内容一致，暂时不支持自动识别...", value='')
-        instruct_text = gr.Textbox(label="输入instruct文本", lines=1, placeholder="请输入instruct文本.", value='')
+        prompt_text = gr.Textbox(label="输入prompt文本（参考音频里说的原话，需逐字一致）", lines=1, placeholder="请输入参考音频的逐字稿，需与prompt音频内容完全一致...", value='')
+        instruct_text = gr.Textbox(label="输入instruct文本（仅“自然语言控制”模式使用，如：请用四川话表达。）", lines=1, placeholder="请输入instruct文本.", value='')
+
+        with gr.Row():
+            spk_name = gr.Textbox(label="音色名称（复刻后保存，可长期复用）", placeholder="例如：my_voice", scale=3)
+            save_button = gr.Button("保存当前音色", scale=1)
+            refresh_button = gr.Button("刷新音色列表", scale=1)
+        save_status = gr.Markdown()
 
         generate_button = gr.Button("生成音频")
 
         audio_output = gr.Audio(label="合成音频", autoplay=True, streaming=True)
 
         seed_button.click(generate_seed, inputs=[], outputs=seed)
+        save_button.click(save_speaker,
+                          inputs=[spk_name, prompt_text, prompt_wav_upload, prompt_wav_record],
+                          outputs=[sft_dropdown, save_status])
+        refresh_button.click(refresh_spk_choices, inputs=[], outputs=[sft_dropdown])
+        demo.load(refresh_spk_choices, inputs=[], outputs=[sft_dropdown])
         generate_button.click(generate_audio,
                               inputs=[tts_text, mode_checkbox_group, sft_dropdown, prompt_text, prompt_wav_upload, prompt_wav_record, instruct_text,
                                       seed, stream, speed],
