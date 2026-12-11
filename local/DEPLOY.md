@@ -446,7 +446,87 @@ instruct 只控制"怎么说"，**不控制"谁在说"**——音色永远来自
 
 ## 7. 接口集成
 
-### 7.1 Python
+本分支在 `webui.py` 启动时把 HTTP API 挂到**同一个进程、同一个 FastAPI 应用**上，因此：
+
+- 与 WebUI **共享同一个模型实例**，不额外占显存（实测前后都是 4.4 GB）；
+- 无跨进程序列化开销；
+- 关掉 UI 不影响 API，反之亦然。
+
+启动方式和以前一样（`local\start-webui.bat`），API 与 WebUI 同端口：
+
+| 地址 | 内容 |
+|---|---|
+| `http://127.0.0.1:50000/` | WebUI |
+| `http://127.0.0.1:50000/api/docs` | Swagger 交互文档 |
+| `http://127.0.0.1:50000/api/openapi.json` | OpenAPI 描述 |
+
+### 7.1 端点
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/health` | 健康检查：模型目录、采样率、可用音色、GPU |
+| GET | `/api/voices` | 已保存音色列表 |
+| POST | `/api/tts` | 用已保存音色合成（最快路径），返回 `audio/wav` |
+| POST | `/api/tts/upload` | 临时上传参考音频，支持 zero_shot / cross_lingual / instruct |
+| POST | `/v1/audio/speech` | OpenAI 兼容格式 |
+
+所有合成接口直接返回 **24 kHz / 单声道 / 16-bit PCM** 的 WAV，`Content-Type: audio/wav`。
+
+### 7.2 用已保存音色（推荐）
+
+```bash
+curl -X POST http://127.0.0.1:50000/api/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"要合成的文本","spk":"my_voice","speed":1.0}' \
+  -o out.wav
+```
+
+```python
+import requests
+r = requests.post("http://127.0.0.1:50000/api/tts",
+                  json={"text": "要合成的文本", "spk": "my_voice"}, timeout=120)
+open("out.wav", "wb").write(r.content)
+```
+
+响应体就是 WAV 字节，无需二次解析。音色不存在时返回 404 并列出可用音色。
+
+### 7.3 临时上传参考音频
+
+```bash
+curl -X POST http://127.0.0.1:50000/api/tts/upload \
+  -F "text=要合成的文本" \
+  -F "prompt_wav=@reference.wav" \
+  -F "prompt_text=参考音频里的原话" \
+  -F "mode=zero_shot" \
+  -o out.wav
+```
+
+| 表单字段 | 说明 |
+|---|---|
+| `text` | 必填，要合成的文本 |
+| `prompt_wav` | 必填，参考音频（≥16 kHz，3–30 秒） |
+| `prompt_text` | `zero_shot` 必填，参考音频逐字稿；**无需手写 `<\|endofprompt\|>` 前缀**，服务端自动补 |
+| `instruct` | `instruct` 模式必填，如「请用四川话表达。」，前缀同样自动补 |
+| `mode` | `zero_shot`（默认）/ `cross_lingual` / `instruct` |
+| `speed` | 语速，默认 1.0 |
+
+`cross_lingual` 不需要 `prompt_text`；`instruct` 需要 `instruct`。
+
+### 7.4 OpenAI 兼容
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:50000/v1", api_key="not-needed")
+audio = client.audio.speech.create(
+    model="fun-cosyvoice3", voice="my_voice", input="要合成的文本", response_format="wav")
+audio.write_to_file("out.wav")
+```
+
+`voice` 填已保存的音色名；填 `default` 或留空则用列表第一个。目前只支持 `response_format=wav`。
+
+### 7.5 Python 进程内调用
+
+不经 HTTP，直接调用内核门面接口，适合同进程批处理：
 
 ```python
 import sys
@@ -458,39 +538,19 @@ from cosyvoice.cli.cosyvoice import AutoModel
 tts = AutoModel(model_dir=r"<BASE>\models\Fun-CosyVoice3-0.5B")
 PT = "You are a helpful assistant.<|endofprompt|>希望你以后能够做的比我还好呦。"
 
-for i, out in enumerate(tts.inference_zero_shot(
-        "要合成的文本", PT, r"参考音频.wav", stream=False)):
-    torchaudio.save(f"out_{i}.wav", out["tts_speech"], tts.sample_rate)
+for i, out in enumerate(tts.inference_zero_shot("要合成的文本", PT, r"参考音频.wav", stream=False)):
+    torchaudio.save("out_%d.wav" % i, out["tts_speech"], tts.sample_rate)
 ```
 
 其它入口：`inference_cross_lingual(text, prompt_wav)`、`inference_instruct2(text, instruct, prompt_wav)`、`inference_zero_shot(text, "", "", zero_shot_spk_id="my_voice")`。
 
-### 7.2 Gradio HTTP API
+> **必须带 `<|endofprompt|>`**：`instruct2` 和 `zero_shot` 的文本参数都要带，缺失时 LLM 线程会静默退出、主线程永久等待（见 9.3）。HTTP API 已自动补，进程内调用要自己保证。
 
-WebUI 暴露 `/gradio_api/call/generate_audio`，两次请求（提交 + 订阅）：
+### 7.6 不推荐的两种方式
 
-```python
-import requests, json
-r = requests.post("http://127.0.0.1:50000/gradio_api/call/generate_audio",
-                  json={"data": [text, "3s极速复刻", "", prompt_text,
-                                 {"path": wav_path, "meta": {"_type": "gradio.FileData"}},
-                                 None, "", 0, False, 1.0]})
-eid = r.json()["event_id"]
-requests.get(f"http://127.0.0.1:50000/gradio_api/call/generate_audio/{eid}", stream=True)
-```
+**Gradio 原生 API**（`/gradio_api/call/generate_audio`）：能用，但输出组件为流式，返回的是 HLS 播放列表（`playlist.m3u8`）而非 wav，需要二次拼接。除非要驱动网页本身，否则用 7.1 的接口。
 
-完整示例见 `local\test-webui-http.py`。
-
-### 7.3 官方 FastAPI 服务
-
-```powershell
-& $py <repo>\runtime\python\fastapi\server.py `
-    --port 50001 --model_dir <BASE>\models\Fun-CosyVoice3-0.5B
-```
-
-适合嵌入已有系统；返回 wav 流，无 Gradio 依赖。
-
----
+**官方 `runtime/python/fastapi/server.py`**：在 CosyVoice3 上不可用——它把上传音频先 `load_wav()` 成张量再传给 `inference_zero_shot`，而前端会再执行一次 `load_wav()`，抛 `TypeError: Invalid file: tensor(...)`；另外 `inference_sft` / `inference_instruct` 会命中 9.3 的类名断言。需要 HTTP 时请用 7.1。
 
 ## 8. 运维
 

@@ -22,6 +22,7 @@ import random
 import librosa
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append('{}/third_party/Matcha-TTS'.format(ROOT_DIR))
+sys.path.append('{}/local'.format(ROOT_DIR))
 from cosyvoice.cli.cosyvoice import AutoModel
 from cosyvoice.utils.file_utils import logging
 from cosyvoice.utils.common import set_all_random_seed
@@ -213,7 +214,24 @@ def main():
                               outputs=[audio_output])
         mode_checkbox_group.change(fn=change_instruction, inputs=[mode_checkbox_group], outputs=[instruction_text])
     demo.queue(max_size=4, default_concurrency_limit=2)
-    demo.launch(server_name='0.0.0.0', server_port=args.port)
+
+    # ---- 对外 HTTP API：与 WebUI 共享同一个模型实例，不额外占显存 ----
+    from fastapi import FastAPI
+    import uvicorn
+    from api_routes import mount_api
+
+    app = FastAPI(
+        title="Fun-CosyVoice3",
+        description="Fun-CosyVoice3 TTS HTTP API（与 WebUI 同进程，共享同一模型实例）",
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    mount_api(app, cosyvoice, model_dir=args.model_dir)
+    gr.mount_gradio_app(app, demo, path="/")
+
+    logging.info('API docs: http://127.0.0.1:{}/api/docs'.format(args.port))
+    uvicorn.run(app, host='0.0.0.0', port=args.port)
 
 
 if __name__ == '__main__':

@@ -26,7 +26,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File local\download-model.ps1
 local\start-webui.bat
 ```
 
-浏览器打开 <http://127.0.0.1:50000>。
+浏览器打开 <http://127.0.0.1:50000>，API 文档在 <http://127.0.0.1:50000/api/docs>（同一进程、同一模型实例）。
 
 完整步骤、性能基线、9 个已知问题与排查方法见 **[DEPLOY.md](DEPLOY.md)**。
 
@@ -41,7 +41,9 @@ local\start-webui.bat
 | `test-tts.py` | 冒烟测试：加载模型 + 零样本克隆一句 |
 | `test-instruct.py` | 验证方言 / 情感 / 语速指令 |
 | `test-save-spk.py` | 验证音色保存与复用 |
-| `test-webui-http.py` | 直连 Gradio HTTP API 的端到端测试 |
+| `api_routes.py` | 对外 HTTP API（挂载到 WebUI 同一 FastAPI 应用） |
+| `test-api.py` | HTTP API 端到端测试（健康检查、五种接口、错误分支） |
+| `test-webui-http.py` | 直连 Gradio 原生 API 的测试（返回 HLS，仅调试用） |
 | `bench.py` | fp32 vs fp16 性能与显存对比 |
 | `bench-stream.py` | 流式分块节奏基准（判断播放会不会断流） |
 | `_env.py` | 共享路径解析（`COSYVOICE_ROOT` / `COSYVOICE_MODEL` 可覆盖） |
@@ -74,6 +76,28 @@ local\start-webui.bat
 local\start-webui.ps1 -ModelDir D:\models\Fun-CosyVoice3-0.5B
 $env:COSYVOICE_PY = 'C:\Miniconda3\envs\cosyvoice\python.exe'
 ```
+
+## HTTP API
+
+启动服务后，API 与 WebUI 同端口、同进程、共享同一个模型实例（不额外占显存）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/health` | 健康检查 |
+| GET | `/api/voices` | 已保存音色 |
+| POST | `/api/tts` | 用已保存音色合成 |
+| POST | `/api/tts/upload` | 临时上传参考音频合成 |
+| POST | `/v1/audio/speech` | OpenAI 兼容 |
+
+```bash
+curl -X POST http://127.0.0.1:50000/api/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"你好，世界","spk":"my_voice"}' -o out.wav
+```
+
+返回 24 kHz / 单声道 / 16-bit PCM 的 WAV。交互文档见 <http://127.0.0.1:50000/api/docs>。
+
+自检：`python local\test-api.py`
 
 ## webui.py 改了什么
 
