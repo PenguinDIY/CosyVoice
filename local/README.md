@@ -43,6 +43,7 @@ local\start-webui.bat
 | `test-save-spk.py` | 验证音色保存与复用 |
 | `api_routes.py` | 对外 HTTP API（挂载到 WebUI 同一 FastAPI 应用） |
 | `test-api.py` | HTTP API 端到端测试（健康检查、五种接口、错误分支） |
+| `test-stream.py` | 流式时延测量（TTFB vs 总耗时，校验 PCM/WAV 负载） |
 | `test-webui-http.py` | 直连 Gradio 原生 API 的测试（返回 HLS，仅调试用） |
 | `bench.py` | fp32 vs fp16 性能与显存对比 |
 | `bench-stream.py` | 流式分块节奏基准（判断播放会不会断流） |
@@ -85,7 +86,7 @@ $env:COSYVOICE_PY = 'C:\Miniconda3\envs\cosyvoice\python.exe'
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/voices` | 已保存音色 |
-| POST | `/api/tts` | 用已保存音色合成 |
+| POST | `/api/tts` | 用已保存音色合成（支持流式） |
 | POST | `/api/tts/upload` | 临时上传参考音频合成 |
 | POST | `/v1/audio/speech` | OpenAI 兼容 |
 
@@ -97,7 +98,18 @@ curl -X POST http://127.0.0.1:50000/api/tts \
 
 返回 24 kHz / 单声道 / 16-bit PCM 的 WAV。交互文档见 <http://127.0.0.1:50000/api/docs>。
 
-自检：`python local\test-api.py`
+**流式**：加 `"stream": true` 即边生成边推（HTTP chunked）。`"format": "pcm"` 返回裸 PCM_S16LE，
+采样率见响应头 `X-Sample-Rate`，适合实时对话；默认 `wav` 用长度占位头（0xFFFFFFFF），ffmpeg 可解。
+
+```bash
+curl -N -X POST http://127.0.0.1:50000/api/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"实时测试","spk":"my_voice","stream":true,"format":"pcm"}' -o out.pcm
+```
+
+实测 53 字中文：非流式首字节 8.66 s，流式 **1.62 s**（总耗时不变）。
+
+自检：`python local\test-api.py`（固定接口）、`python local\test-stream.py`（流式时延）
 
 ## webui.py 改了什么
 

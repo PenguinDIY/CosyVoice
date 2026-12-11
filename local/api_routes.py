@@ -6,24 +6,34 @@
 路由：
     GET  /api/health          健康检查 + 模型信息 + 可用音色
     GET  /api/voices          已保存音色列表
-    POST /api/tts             JSON，用已保存音色合成（最快路径）
-    POST /api/tts/upload      multipart，临时上传参考音频合成（zero_shot / cross_lingual / instruct）
+    POST /api/tts             JSON，用已保存音色合成
+    POST /api/tts/upload      multipart，临时上传参考音频合成
     POST /v1/audio/speech     OpenAI 兼容格式
     GET  /api/docs            Swagger 交互文档
 
-所有合成接口直接返回 audio/wav。
+输出格式（stream=false / stream=true 都支持）：
+    wav  完整 WAV（24kHz/mono/16bit），一次性返回
+    pcm  裸 PCM_S16LE 裸流，采样率见响应头 X-Sample-Rate，实时对话首选
+    stream=true 时用 HTTP chunked 边生成边推，首块到达即可播放。
+
+并发：单模型实例，所有推理经同一把锁串行化，避免多路请求争抢 GPU。
 """
 import io
 import os
+import struct
 import tempfile
+import threading
 
 import torch
 import torchaudio
 from fastapi import File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 PROMPT_PREFIX = "You are a helpful assistant.<|endofprompt|>"
+
+# 单实例模型：同一时刻只允许一个推理，避免显存抖动与互相拖慢
+_GPU_LOCK = threading.Lock()
 
 
 def _ensure_prefix(text, kind="prompt"):
@@ -38,35 +48,99 @@ def _ensure_prefix(text, kind="prompt"):
     return PROMPT_PREFIX + text
 
 
-def _speech_to_wav(speech, sample_rate):
-    """输出 16-bit PCM WAV：兼容性最好，避免部分播放器/ASR 库不认 float32。"""
+def _to_pcm16(speech):
+    """float 波形 -> int16 裸字节（小端）。"""
+    return (speech.clamp(-1.0, 1.0) * 32767.0).to(torch.int16).contiguous().numpy().tobytes()
+
+
+def _wav_bytes(speech, sample_rate):
+    """完整 WAV，16-bit PCM：兼容性最好，避免部分播放器/ASR 库不认 float32。"""
     buf = io.BytesIO()
     torchaudio.save(buf, speech, sample_rate, format="wav",
                     encoding="PCM_S", bits_per_sample=16)
     return buf.getvalue()
 
 
-def _collect(generator, sample_rate):
-    """把分块输出拼成一段波形（流式参数也走这里，最终仍返回完整 wav）。"""
-    chunks = [out["tts_speech"] for out in generator]
+def _streaming_wav_header(sample_rate, channels=1, bits=16):
+    """长度未知的 WAV 头：RIFF/data 长度填 0xFFFFFFFF，解码器读到流结束为止。"""
+    unknown = 0xFFFFFFFF
+    block_align = channels * bits // 8
+    byte_rate = sample_rate * block_align
+    return (b"RIFF" + struct.pack("<I", unknown) + b"WAVE"
+            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, sample_rate,
+                                    byte_rate, block_align, bits)
+            + b"data" + struct.pack("<I", unknown))
+
+
+def _audio_headers(sample_rate, fmt):
+    return {
+        "X-Sample-Rate": str(sample_rate),
+        "X-Channels": "1",
+        "X-Bit-Depth": "16",
+        "X-Audio-Format": "pcm_s16le" if fmt == "pcm" else "wav",
+        "Cache-Control": "no-store",
+        # 让反向代理（nginx 等）不要缓冲，否则流式失效
+        "X-Accel-Buffering": "no",
+    }
+
+
+def _collect(generator, sample_rate, fmt):
+    with _GPU_LOCK:
+        chunks = [out["tts_speech"] for out in generator]
     if not chunks:
         raise HTTPException(status_code=500, detail="模型未产生音频")
     speech = torch.concat(chunks, dim=1) if len(chunks) > 1 else chunks[0]
-    return Response(content=_speech_to_wav(speech, sample_rate), media_type="audio/wav")
+    if fmt == "pcm":
+        return Response(content=_to_pcm16(speech), media_type="audio/L16",
+                        headers=_audio_headers(sample_rate, "pcm"))
+    return Response(content=_wav_bytes(speech, sample_rate), media_type="audio/wav",
+                    headers=_audio_headers(sample_rate, "wav"))
+
+
+def _stream(generator, sample_rate, fmt):
+    """边生成边推：首块到达即可播放，不必等整句结束。"""
+
+    def body():
+        header = b""
+        if fmt == "wav":
+            header = _streaming_wav_header(sample_rate)
+        first = True
+        with _GPU_LOCK:
+            for out in generator:
+                speech = out["tts_speech"]
+                data = _to_pcm16(speech)
+                if first and header:
+                    yield header
+                    first = False
+                elif first:
+                    first = False
+                if data:
+                    yield data
+
+    media = "audio/L16" if fmt == "pcm" else "audio/wav"
+    return StreamingResponse(body(), media_type=media,
+                             headers=_audio_headers(sample_rate, fmt))
+
+
+def _respond(generator, sample_rate, fmt, stream):
+    return _stream(generator, sample_rate, fmt) if stream else _collect(generator, sample_rate, fmt)
 
 
 class TTSRequest(BaseModel):
     text: str
     spk: str = ""
     speed: float = 1.0
+    format: str = "wav"      # wav | pcm
+    stream: bool = False
 
 
 class SpeechRequest(BaseModel):
     model: str = "fun-cosyvoice3"
     input: str
     voice: str = "default"
-    response_format: str = "wav"
+    response_format: str = "wav"   # wav | pcm
     speed: float = 1.0
+    stream: bool = False
 
 
 def mount_api(app, cosyvoice, model_dir=""):
@@ -74,6 +148,12 @@ def mount_api(app, cosyvoice, model_dir=""):
 
     def voices():
         return cosyvoice.list_available_spks()
+
+    def norm_fmt(fmt, default="wav"):
+        fmt = (fmt or default).strip().lower()
+        if fmt not in ("wav", "pcm"):
+            raise HTTPException(status_code=400, detail="format 仅支持 wav 或 pcm")
+        return fmt
 
     @app.get("/api/health", tags=["meta"])
     def health():
@@ -84,6 +164,8 @@ def mount_api(app, cosyvoice, model_dir=""):
             "voices": voices(),
             "device": "cuda" if torch.cuda.is_available() else "cpu",
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+            "streaming": True,
+            "formats": ["wav", "pcm"],
         }
 
     @app.get("/api/voices", tags=["meta"])
@@ -93,14 +175,14 @@ def mount_api(app, cosyvoice, model_dir=""):
     @app.post(
         "/api/tts",
         tags=["tts"],
-        response_class=Response,
-        responses={200: {"content": {"audio/wav": {}}}},
-        summary="用已保存音色合成",
+        responses={200: {"content": {"audio/wav": {}, "audio/L16": {}}}},
+        summary="用已保存音色合成（支持流式）",
     )
     def tts(req: TTSRequest):
         text = (req.text or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="text 不能为空")
+        fmt = norm_fmt(req.format)
         spk = (req.spk or "").strip()
         if not spk:
             raise HTTPException(
@@ -110,15 +192,14 @@ def mount_api(app, cosyvoice, model_dir=""):
         if spk not in voices():
             raise HTTPException(status_code=404, detail="音色不存在: %s（可选: %s）" % (spk, ", ".join(voices()) or "无"))
         gen = cosyvoice.inference_zero_shot(
-            text, "", "", zero_shot_spk_id=spk, stream=False, speed=float(req.speed))
-        return _collect(gen, sample_rate)
+            text, "", "", zero_shot_spk_id=spk, stream=bool(req.stream), speed=float(req.speed))
+        return _respond(gen, sample_rate, fmt, bool(req.stream))
 
     @app.post(
         "/api/tts/upload",
         tags=["tts"],
-        response_class=Response,
-        responses={200: {"content": {"audio/wav": {}}}},
-        summary="临时上传参考音频合成",
+        responses={200: {"content": {"audio/wav": {}, "audio/L16": {}}}},
+        summary="临时上传参考音频合成（支持流式）",
     )
     async def tts_upload(
         text: str = Form(..., description="要合成的文本"),
@@ -127,51 +208,75 @@ def mount_api(app, cosyvoice, model_dir=""):
         instruct: str = Form("", description="风格指令，如「请用四川话表达。」"),
         mode: str = Form("zero_shot", description="zero_shot | cross_lingual | instruct"),
         speed: float = Form(1.0),
+        format: str = Form("wav", description="wav | pcm"),
+        stream: bool = Form(False, description="true 时边生成边推"),
     ):
         text = (text or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="text 不能为空")
+        fmt = norm_fmt(format)
 
         raw = await prompt_wav.read()
         if not raw:
             raise HTTPException(status_code=400, detail="prompt_wav 为空")
         tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-        try:
-            tmp.write(raw)
-            tmp.close()
-            path = tmp.name
+        tmp.write(raw)
+        tmp.close()
+        path = tmp.name
 
+        try:
             if mode == "cross_lingual":
-                gen = cosyvoice.inference_cross_lingual(text, path, stream=False, speed=float(speed))
+                gen = cosyvoice.inference_cross_lingual(text, path, stream=bool(stream), speed=float(speed))
             elif mode == "instruct":
                 instruction = _ensure_prefix(instruct, "instruct")
                 if "<|endofprompt|>" not in instruction:
                     raise HTTPException(status_code=400, detail="instruct 模式需要 instruct 文本")
-                gen = cosyvoice.inference_instruct2(text, instruction, path, stream=False, speed=float(speed))
+                gen = cosyvoice.inference_instruct2(text, instruction, path, stream=bool(stream), speed=float(speed))
             else:
                 pt = _ensure_prefix(prompt_text, "prompt")
                 if not pt:
                     raise HTTPException(status_code=400, detail="zero_shot 模式需要 prompt_text（参考音频逐字稿）")
-                gen = cosyvoice.inference_zero_shot(text, pt, path, stream=False, speed=float(speed))
-            return _collect(gen, sample_rate)
+                gen = cosyvoice.inference_zero_shot(text, pt, path, stream=bool(stream), speed=float(speed))
+        except Exception:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+
+        if not stream:
+            try:
+                return _respond(gen, sample_rate, fmt, False)
+            finally:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
+        # 流式时不能用 try/finally 立即删除临时文件：模型仍在后台读取
+        wrapped = _cleanup_after(gen, path)
+        return _respond(wrapped, sample_rate, fmt, True)
+
+    def _cleanup_after(generator, path):
+        try:
+            for out in generator:
+                yield out
         finally:
             try:
-                os.unlink(tmp.name)
+                os.unlink(path)
             except OSError:
                 pass
 
     @app.post(
         "/v1/audio/speech",
         tags=["openai"],
-        response_class=Response,
-        summary="OpenAI 兼容接口",
+        summary="OpenAI 兼容接口（支持流式）",
     )
     def openai_speech(req: SpeechRequest):
         text = (req.input or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="input 不能为空")
-        if req.response_format.lower() not in ("wav",):
-            raise HTTPException(status_code=400, detail="当前仅支持 response_format=wav")
+        fmt = norm_fmt(req.response_format)
         name = (req.voice or "").strip()
         avail = voices()
         if name in ("", "default"):
@@ -181,7 +286,7 @@ def mount_api(app, cosyvoice, model_dir=""):
         if name not in avail:
             raise HTTPException(status_code=404, detail="音色不存在: %s（可选: %s）" % (name, ", ".join(avail)))
         gen = cosyvoice.inference_zero_shot(
-            text, "", "", zero_shot_spk_id=name, stream=False, speed=float(req.speed))
-        return _collect(gen, sample_rate)
+            text, "", "", zero_shot_spk_id=name, stream=bool(req.stream), speed=float(req.speed))
+        return _respond(gen, sample_rate, fmt, bool(req.stream))
 
     return app

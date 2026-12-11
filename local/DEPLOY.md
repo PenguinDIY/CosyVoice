@@ -466,8 +466,8 @@ instruct 只控制"怎么说"，**不控制"谁在说"**——音色永远来自
 |---|---|---|
 | GET | `/api/health` | 健康检查：模型目录、采样率、可用音色、GPU |
 | GET | `/api/voices` | 已保存音色列表 |
-| POST | `/api/tts` | 用已保存音色合成（最快路径），返回 `audio/wav` |
-| POST | `/api/tts/upload` | 临时上传参考音频，支持 zero_shot / cross_lingual / instruct |
+| POST | `/api/tts` | 用已保存音色合成（最快路径），支持 `stream` / `format` |
+| POST | `/api/tts/upload` | 临时上传参考音频，支持 zero_shot / cross_lingual / instruct，支持流式 |
 | POST | `/v1/audio/speech` | OpenAI 兼容格式 |
 
 所有合成接口直接返回 **24 kHz / 单声道 / 16-bit PCM** 的 WAV，`Content-Type: audio/wav`。
@@ -524,7 +524,66 @@ audio.write_to_file("out.wav")
 
 `voice` 填已保存的音色名；填 `default` 或留空则用列表第一个。目前只支持 `response_format=wav`。
 
-### 7.5 Python 进程内调用
+### 7.5 流式输出（实时对话）
+
+两个参数控制：
+
+| 参数 | 取值 | 说明 |
+|---|---|---|
+| `stream` | `false`（默认）/ `true` | `true` 时用 HTTP chunked 边生成边推 |
+| `format` | `wav`（默认）/ `pcm` | `pcm` 为裸 PCM_S16LE，低延迟场景首选 |
+
+```bash
+# 流式裸 PCM：首块到达即可送播放器/声卡
+curl -N -X POST http://127.0.0.1:50000/api/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"实时对话测试","spk":"my_voice","stream":true,"format":"pcm"}' \
+  -o out.pcm
+```
+
+响应头携带解码所需信息，客户端不必再问：
+
+```
+x-sample-rate: 24000
+x-channels: 1
+x-bit-depth: 16
+x-audio-format: pcm_s16le
+content-type: audio/L16
+transfer-encoding: chunked
+x-accel-buffering: no
+```
+
+实测（53 字中文，同一模型实例）：
+
+| 模式 | 首字节 | 总耗时 |
+|---|---|---|
+| wav 非流式 | 8.66 s | 8.66 s |
+| wav 流式 | **1.62 s** | 8.78 s |
+| pcm 流式 | 3.50 s | 8.86 s |
+
+**流式 WAV** 的头里 `RIFF`/`data` 长度填 `0xFFFFFFFF`（长度未知），ffmpeg/ffprobe 可正常解码，`soundfile` 等严格解析器会报错——需要后者时请用 `pcm`。
+
+客户端边收边播：
+
+```python
+import requests, pyaudio
+p = pyaudio.PyAudio()
+stream = p.open(format=pyaudio.paInt16, channels=1, rate=24000, output=True)
+with requests.post("http://127.0.0.1:50000/api/tts", stream=True, timeout=300, json={
+        "text": "实时对话测试", "spk": "my_voice", "stream": True, "format": "pcm"}) as r:
+    for chunk in r.iter_content(chunk_size=4096):
+        stream.write(chunk)          # 收一块播一块，不必等整句
+stream.stop_stream(); stream.close(); p.terminate()
+```
+
+**注意事项**：
+
+- 流式粒度由模型分块决定，实测块长 1.4–4 秒，不是逐字流；想更细需改 `cli/model.py` 的 `token_hop_len`。
+- 本机 RTF ≈ 0.93，播放侧余量小，长文本可能追不上（WebUI 的卡顿同源，见 9.2）。
+- 单实例模型有全局锁，多路并发会排队；做多会话机器人时建议每路先做句子切分，短句快返回。
+- 客户端断开时生成会中止（生成器被回收），不会留下半截任务占着 GPU。
+
+### 7.6 Python 进程内调用
 
 不经 HTTP，直接调用内核门面接口，适合同进程批处理：
 
@@ -546,7 +605,7 @@ for i, out in enumerate(tts.inference_zero_shot("要合成的文本", PT, r"参�
 
 > **必须带 `<|endofprompt|>`**：`instruct2` 和 `zero_shot` 的文本参数都要带，缺失时 LLM 线程会静默退出、主线程永久等待（见 9.3）。HTTP API 已自动补，进程内调用要自己保证。
 
-### 7.6 不推荐的两种方式
+### 7.7 不推荐的两种方式
 
 **Gradio 原生 API**（`/gradio_api/call/generate_audio`）：能用，但输出组件为流式，返回的是 HLS 播放列表（`playlist.m3u8`）而非 wav，需要二次拼接。除非要驱动网页本身，否则用 7.1 的接口。
 
