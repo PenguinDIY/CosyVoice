@@ -2001,7 +2001,10 @@
 
   function repairWavHeader(buffer) {
     if (buffer.byteLength < 44) return buffer;
-    const view = new DataView(buffer);
+    // 非流式返回 ArrayBuffer，流式拼接返回 Uint8Array；DataView 不能直接接受后者
+    const view = buffer instanceof ArrayBuffer
+      ? new DataView(buffer)
+      : new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     const tag = (offset, length) => {
       let text = "";
       for (let i = 0; i < length; i++) text += String.fromCharCode(view.getUint8(offset + i));
