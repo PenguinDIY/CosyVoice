@@ -1,0 +1,2480 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23101a2e'/%3E%3Cpath d='M8 18v4M12 13v9M16 10v12M20 14v8M24 17v4' stroke='%237c9cff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>CosyVoice API 测试台</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg-2: #0b1120;
+    --panel: rgba(15, 23, 42, .72);
+    --panel-solid: #101a2e;
+    --line: rgba(148, 163, 184, .16);
+    --line-strong: rgba(148, 163, 184, .3);
+    --text: #e8eefb;
+    --muted: #8d9bb5;
+    --muted-2: #66748d;
+    --accent: #7c9cff;
+    --accent-2: #5eead4;
+    --accent-3: #c4b5fd;
+    --danger: #ff7188;
+    --warn: #fbbf24;
+    --success: #4ade80;
+    --shadow: 0 24px 80px rgba(0, 0, 0, .35);
+    --radius: 18px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { color-scheme: dark; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--text);
+    background:
+      radial-gradient(1000px 560px at 8% -10%, rgba(99, 102, 241, .2), transparent 60%),
+      radial-gradient(900px 640px at 95% 8%, rgba(20, 184, 166, .12), transparent 62%),
+      linear-gradient(160deg, #070b14 0%, #0a1020 45%, #080c16 100%);
+    font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: .24;
+    background-image:
+      linear-gradient(rgba(148, 163, 184, .08) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, .08) 1px, transparent 1px);
+    background-size: 52px 52px;
+    mask-image: linear-gradient(to bottom, black, transparent 80%);
+  }
+
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { color: #a5b8ff; }
+
+  button, input, select, textarea { font: inherit; }
+  button { color: inherit; }
+  button, label, input[type="checkbox"], input[type="radio"] { -webkit-tap-highlight-color: transparent; }
+
+  :focus-visible {
+    outline: 2px solid rgba(124, 156, 255, .75);
+    outline-offset: 2px;
+  }
+
+  .page {
+    width: min(1460px, calc(100% - 48px));
+    margin: 0 auto;
+    padding: 26px 0 42px;
+    position: relative;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 4px 2px 24px;
+  }
+
+  .brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+
+  .logo {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    border-radius: 13px;
+    border: 1px solid rgba(124, 156, 255, .32);
+    background: linear-gradient(145deg, rgba(124, 156, 255, .25), rgba(94, 234, 212, .08));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 10px 30px rgba(46, 73, 165, .25);
+  }
+
+  .logo i {
+    width: 3px;
+    border-radius: 99px;
+    background: linear-gradient(to top, var(--accent), var(--accent-2));
+    animation: idle-wave 2.4s ease-in-out infinite;
+  }
+  .logo i:nth-child(1) { height: 9px; animation-delay: -.8s; }
+  .logo i:nth-child(2) { height: 19px; animation-delay: -.2s; }
+  .logo i:nth-child(3) { height: 25px; animation-delay: -.5s; }
+  .logo i:nth-child(4) { height: 15px; animation-delay: -.9s; }
+  .logo i:nth-child(5) { height: 7px; animation-delay: -.4s; }
+
+  @keyframes idle-wave {
+    0%, 100% { transform: scaleY(.68); opacity: .75; }
+    50% { transform: scaleY(1); opacity: 1; }
+  }
+
+  .brand h1 { margin: 0; font-size: clamp(18px, 2vw, 24px); line-height: 1.2; letter-spacing: -.02em; }
+  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 0 13px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(15, 23, 42, .6);
+    color: var(--muted);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .status-pill .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted-2);
+    box-shadow: 0 0 0 3px rgba(102, 116, 141, .13);
+  }
+
+  .status-pill.is-online { color: #a7f3d0; border-color: rgba(74, 222, 128, .3); background: rgba(20, 83, 45, .2); }
+  .status-pill.is-online .dot { background: var(--success); box-shadow: 0 0 0 3px rgba(74, 222, 128, .14), 0 0 12px rgba(74, 222, 128, .6); }
+  .status-pill.is-offline { color: #fecdd3; border-color: rgba(255, 113, 136, .28); background: rgba(127, 29, 29, .18); }
+  .status-pill.is-offline .dot { background: var(--danger); box-shadow: 0 0 0 3px rgba(255, 113, 136, .13); }
+  .status-pill.is-checking .dot { background: var(--warn); animation: pulse-dot 1s ease-in-out infinite; }
+
+  @keyframes pulse-dot { 50% { opacity: .35; transform: scale(.8); } }
+
+  .ghost-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    background: rgba(15, 23, 42, .4);
+    font-size: 12.5px;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .ghost-link:hover { color: var(--text); border-color: var(--line-strong); background: rgba(30, 41, 59, .55); }
+
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 500px);
+    gap: 22px;
+    align-items: end;
+    margin: 2px 0 20px;
+  }
+
+  .hero-copy h2 {
+    margin: 0 0 8px;
+    font-size: clamp(22px, 3vw, 34px);
+    letter-spacing: -.035em;
+    line-height: 1.15;
+  }
+  .hero-copy h2 span { color: var(--accent-2); }
+  .hero-copy p { max-width: 660px; margin: 0; color: var(--muted); font-size: 13.5px; }
+
+  .config-card {
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(160deg, rgba(20, 30, 51, .84), rgba(13, 21, 38, .72));
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(14px);
+  }
+
+  .config-card label {
+    display: block;
+    margin: 0 0 7px;
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted-2);
+  }
+
+  .base-row { display: flex; gap: 8px; }
+  .base-input-wrap { position: relative; flex: 1 1 auto; min-width: 0; }
+  .base-input-wrap svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted-2); pointer-events: none; }
+
+  .base-input {
+    width: 100%;
+    height: 42px;
+    padding: 0 12px 0 36px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(7, 12, 23, .6);
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .base-input:hover { border-color: var(--line-strong); }
+  .base-input:focus { border-color: rgba(124, 156, 255, .62); box-shadow: 0 0 0 3px rgba(124, 156, 255, .1); }
+
+  .config-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    color: var(--muted-2);
+    font-size: 11.5px;
+  }
+  .link-button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 2px 0;
+    text-decoration: underline;
+    text-decoration-color: rgba(148, 163, 184, .28);
+    text-underline-offset: 3px;
+  }
+  .link-button:hover { color: var(--text); }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .stat {
+    position: relative;
+    min-height: 102px;
+    padding: 15px 17px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background: linear-gradient(155deg, rgba(20, 30, 51, .68), rgba(10, 16, 29, .58));
+  }
+  .stat::after {
+    content: "";
+    position: absolute;
+    width: 90px;
+    height: 90px;
+    right: -34px;
+    top: -42px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(124, 156, 255, .22), transparent 70%);
+  }
+  .stat-label { color: var(--muted-2); font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; font-weight: 650; }
+  .stat-value {
+    margin-top: 9px;
+    font-size: 18px;
+    line-height: 1.25;
+    font-weight: 650;
+    letter-spacing: -.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stat-value.is-small { font-size: 14px; }
+  .stat-sub { margin-top: 4px; color: var(--muted-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.28fr) minmax(360px, .82fr);
+    gap: 18px;
+    align-items: start;
+  }
+
+  .panel {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(160deg, rgba(16, 25, 43, .9), rgba(10, 16, 29, .78));
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(18px);
+    overflow: hidden;
+  }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-head h2 { margin: 0; font-size: 14px; letter-spacing: -.01em; }
+  .panel-head .sub { color: var(--muted-2); font-size: 11.5px; }
+
+  .endpoint-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 8px;
+    border: 1px solid rgba(124, 156, 255, .22);
+    border-radius: 7px;
+    background: rgba(124, 156, 255, .08);
+    color: #b9c7ff;
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .method {
+    color: var(--accent-2);
+    font-size: 9.5px;
+    font-weight: 750;
+    letter-spacing: .04em;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 5px;
+    padding: 10px 12px 0;
+    border-bottom: 1px solid var(--line);
+    background: rgba(7, 12, 23, .24);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .tab {
+    position: relative;
+    flex: 1 0 auto;
+    min-height: 38px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: color .15s, background .15s;
+  }
+  .tab:hover { color: var(--text); background: rgba(148, 163, 184, .07); }
+  .tab[aria-selected="true"] { color: var(--text); background: rgba(124, 156, 255, .13); box-shadow: inset 0 0 0 1px rgba(124, 156, 255, .18); }
+  .tab::after {
+    content: "";
+    position: absolute;
+    left: 16%;
+    right: 16%;
+    bottom: -11px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: 0;
+  }
+  .tab[aria-selected="true"]::after { opacity: 1; }
+
+  .tab-pane { display: none; padding: 18px; }
+  .tab-pane.is-active { display: block; animation: pane-in .22s ease both; }
+  @keyframes pane-in { from { opacity: 0; transform: translateY(4px); } }
+
+  .field { margin-bottom: 15px; }
+  .field:last-child { margin-bottom: 0; }
+  .field > label, .field-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 20px;
+    margin-bottom: 7px;
+    color: #c7d2e7;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .field-label .optional { color: var(--muted-2); font-weight: 400; font-size: 11px; }
+  .char-count { color: var(--muted-2); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+
+  .input, .select, .textarea {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(7, 12, 23, .55);
+    color: var(--text);
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+  .input, .select { height: 40px; padding: 0 11px; }
+  .textarea { padding: 11px 12px; min-height: 100px; resize: vertical; line-height: 1.65; }
+  .input:hover, .select:hover, .textarea:hover { border-color: var(--line-strong); }
+  .input:focus, .select:focus, .textarea:focus {
+    outline: none;
+    border-color: rgba(124, 156, 255, .6);
+    box-shadow: 0 0 0 3px rgba(124, 156, 255, .1);
+    background: rgba(8, 14, 26, .82);
+  }
+  .textarea::placeholder, .input::placeholder { color: #526078; }
+  .select { appearance: none; padding-right: 32px; cursor: pointer; }
+  .select-wrap { position: relative; }
+  .select-wrap::after {
+    content: "";
+    position: absolute;
+    right: 13px;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    transform: translateY(-68%) rotate(45deg);
+    pointer-events: none;
+  }
+
+  .field-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; align-items: end; }
+  .field-row.duo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .field-row .field { margin-bottom: 0; }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(148, 163, 184, .05);
+    color: var(--muted);
+    cursor: pointer;
+    transition: color .15s, border-color .15s, background .15s, transform .15s;
+  }
+  .icon-btn:hover { color: var(--text); border-color: var(--line-strong); background: rgba(148, 163, 184, .1); }
+  .icon-btn:active { transform: scale(.96); }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .icon-btn.is-spinning svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 11px;
+    margin: -3px 0 13px;
+    border: 1px solid rgba(251, 191, 36, .22);
+    border-radius: 10px;
+    background: rgba(120, 53, 15, .16);
+    color: #fde68a;
+    font-size: 11.5px;
+  }
+  .notice[hidden] { display: none; }
+  .notice svg { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 1px; }
+  .notice a { color: #fef3c7; text-decoration: underline; text-underline-offset: 2px; }
+
+  .settings {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(160px, .7fr) minmax(140px, .6fr);
+    gap: 13px;
+    padding: 13px;
+    margin: 2px 0 15px;
+    border: 1px solid rgba(148, 163, 184, .1);
+    border-radius: 12px;
+    background: rgba(7, 12, 23, .32);
+  }
+  .settings .field > label { margin-bottom: 6px; }
+
+  .range-line { display: flex; align-items: center; gap: 10px; }
+  .range-line input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    height: 4px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .range-value {
+    flex: 0 0 44px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: #c7d2e7;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    background: rgba(8, 14, 26, .6);
+  }
+
+  .segmented { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: rgba(7, 12, 23, .5); }
+  .seg-option { position: relative; flex: 1; min-width: 0; cursor: pointer; }
+  .seg-option input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg-option span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 30px;
+    padding: 0 5px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    transition: color .15s, background .15s, box-shadow .15s;
+    white-space: nowrap;
+  }
+  .seg-option input:checked + span {
+    color: #dbe4ff;
+    background: rgba(124, 156, 255, .16);
+    box-shadow: inset 0 0 0 1px rgba(124, 156, 255, .18);
+  }
+  .seg-option input:focus-visible + span { outline: 2px solid rgba(124, 156, 255, .75); outline-offset: 1px; }
+
+  .switch-line { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+  .switch { position: relative; display: inline-flex; flex: 0 0 auto; width: 34px; height: 20px; cursor: pointer; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch-track {
+    width: 100%;
+    height: 100%;
+    border-radius: 99px;
+    border: 1px solid var(--line-strong);
+    background: rgba(7, 12, 23, .65);
+    transition: background .18s, border-color .18s;
+  }
+  .switch-track::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #8190aa;
+    transition: transform .18s, background .18s;
+  }
+  .switch input:checked + .switch-track { border-color: rgba(94, 234, 212, .45); background: rgba(20, 184, 166, .22); }
+  .switch input:checked + .switch-track::after { transform: translateX(14px); background: var(--accent-2); box-shadow: 0 0 10px rgba(94, 234, 212, .55); }
+  .switch input:focus-visible + .switch-track { outline: 2px solid rgba(124, 156, 255, .75); outline-offset: 2px; }
+  .switch-label { color: var(--muted); font-size: 11px; cursor: pointer; user-select: none; }
+
+  .dropzone {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 76px;
+    padding: 13px;
+    border: 1px dashed rgba(148, 163, 184, .28);
+    border-radius: 12px;
+    background: rgba(7, 12, 23, .32);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .dropzone:hover, .dropzone.is-dragging { border-color: rgba(124, 156, 255, .55); background: rgba(124, 156, 255, .06); }
+  .dropzone.has-file { border-style: solid; border-color: rgba(94, 234, 212, .31); background: rgba(20, 184, 166, .06); }
+  .dropzone-icon {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(148, 163, 184, .07);
+    color: var(--muted);
+  }
+  .dropzone-icon svg { width: 19px; height: 19px; }
+  .dropzone-text { min-width: 0; }
+  .dropzone-text strong { display: block; color: #ced8ee; font-size: 12px; overflow-wrap: anywhere; }
+  .dropzone-text span { display: block; margin-top: 2px; color: var(--muted-2); font-size: 10.5px; }
+  .dropzone input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .file-clear {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    z-index: 2;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgba(7, 12, 23, .75);
+    color: var(--muted);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .file-clear[hidden] { display: none; }
+  .file-clear:hover { color: var(--danger); border-color: rgba(255, 113, 136, .35); }
+
+  .mini-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 7px; }
+  .mini-hint { color: var(--muted-2); font-size: 10.5px; }
+
+  .form-actions { display: flex; align-items: center; gap: 9px; margin-top: 17px; }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 0 17px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(148, 163, 184, .06);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: border-color .15s, background .15s, transform .15s, opacity .15s;
+  }
+  .button:hover { border-color: var(--line-strong); background: rgba(148, 163, 184, .11); }
+  .button:active { transform: translateY(1px); }
+  .button:disabled { opacity: .44; cursor: not-allowed; transform: none; }
+  .button svg { width: 16px; height: 16px; }
+  .button.primary {
+    border-color: rgba(124, 156, 255, .52);
+    background: linear-gradient(135deg, #5f7cf0, #4f6edc);
+    color: white;
+    box-shadow: 0 10px 24px rgba(49, 77, 179, .28), inset 0 1px 0 rgba(255, 255, 255, .15);
+  }
+  .button.primary:hover { background: linear-gradient(135deg, #718dfa, #5b79e8); border-color: rgba(167, 189, 255, .8); }
+  .button.primary.is-busy svg { animation: spin .8s linear infinite; }
+  .button.subtle { background: transparent; color: var(--muted); }
+  .button.subtle:hover { color: var(--text); }
+  .button.grow { flex: 1; }
+  .kbd-hint { margin-left: auto; color: var(--muted-2); font-size: 10px; white-space: nowrap; }
+  kbd {
+    padding: 1px 5px;
+    border: 1px solid var(--line);
+    border-bottom-color: rgba(148, 163, 184, .35);
+    border-radius: 5px;
+    background: rgba(148, 163, 184, .06);
+    font: 10px "Cascadia Code", Consolas, monospace;
+  }
+
+  .output-panel { position: sticky; top: 18px; }
+  .output-head-actions { display: flex; align-items: center; gap: 8px; }
+  .live-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    color: var(--muted-2);
+    font-size: 10px;
+    background: rgba(148, 163, 184, .06);
+  }
+  .live-dot::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--muted-2); }
+  .live-dot.is-active { color: var(--accent-2); background: rgba(20, 184, 166, .08); }
+  .live-dot.is-active::before { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); animation: pulse-dot 1s infinite; }
+
+  .output-body { padding: 17px; }
+
+  .empty-output {
+    min-height: 314px;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: 28px 18px;
+    border: 1px dashed rgba(148, 163, 184, .18);
+    border-radius: 13px;
+    background: rgba(7, 12, 23, .22);
+  }
+  .empty-output[hidden] { display: none; }
+  .empty-icon {
+    width: 64px;
+    height: 64px;
+    display: grid;
+    place-items: center;
+    margin: 0 auto 15px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: radial-gradient(circle at 35% 25%, rgba(124, 156, 255, .17), rgba(15, 23, 42, .5));
+    color: var(--muted);
+  }
+  .empty-icon svg { width: 28px; height: 28px; }
+  .empty-output h3 { margin: 0 0 6px; font-size: 13px; }
+  .empty-output p { max-width: 250px; margin: 0 auto; color: var(--muted-2); font-size: 11.5px; }
+
+  .audio-stage[hidden], .error-stage[hidden] { display: none; }
+
+  .result-hero { display: flex; align-items: center; gap: 14px; margin-bottom: 13px; }
+  .signal { display: flex; align-items: center; justify-content: center; gap: 3px; width: 50px; height: 50px; flex: 0 0 auto; border: 1px solid rgba(94, 234, 212, .2); border-radius: 14px; background: rgba(20, 184, 166, .07); }
+  .signal i { width: 3px; height: 5px; border-radius: 99px; background: var(--accent-2); transition: height .15s; }
+  .signal.is-active i { animation: signal-wave .62s ease-in-out infinite alternate; }
+  .signal i:nth-child(1), .signal i:nth-child(5) { animation-delay: -.1s; }
+  .signal i:nth-child(2), .signal i:nth-child(4) { animation-delay: -.28s; }
+  .signal i:nth-child(3) { animation-delay: -.42s; }
+  @keyframes signal-wave { from { height: 5px; opacity: .45; } to { height: 23px; opacity: 1; } }
+  .result-title { margin: 0; font-size: 14px; }
+  .result-sub { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+  .result-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 5px;
+    color: var(--accent-2);
+    font-size: 10px;
+    font-family: "Cascadia Code", Consolas, monospace;
+  }
+
+  audio {
+    display: block;
+    width: 100%;
+    height: 40px;
+    margin: 4px 0 12px;
+    border-radius: 99px;
+    opacity: .9;
+  }
+  audio[hidden] { display: none; }
+
+  .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; overflow: hidden; margin: 4px 0 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--line); }
+  .metric { min-width: 0; padding: 9px 10px; background: rgba(7, 12, 23, .62); }
+  .metric-label { color: var(--muted-2); font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
+  .metric-value { margin-top: 2px; color: #d8e1f3; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .result-actions { display: flex; gap: 7px; }
+  .result-actions .button { min-height: 37px; font-size: 11.5px; flex: 1; padding: 0 10px; }
+
+  .error-stage {
+    padding: 14px;
+    border: 1px solid rgba(255, 113, 136, .25);
+    border-radius: 12px;
+    background: linear-gradient(145deg, rgba(127, 29, 29, .2), rgba(80, 7, 36, .12));
+  }
+  .error-title { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: #fecdd3; font-size: 12.5px; font-weight: 650; }
+  .error-title svg { width: 16px; height: 16px; }
+  .error-message { margin: 0; color: #fda4af; font-size: 11.5px; overflow-wrap: anywhere; }
+  .error-status { display: inline-block; margin-top: 7px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 113, 136, .12); color: #fecdd3; font: 10px "Cascadia Code", Consolas, monospace; }
+
+  .response-block { margin-top: 14px; border: 1px solid var(--line); border-radius: 11px; background: rgba(7, 12, 23, .38); overflow: hidden; }
+  .response-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 0 11px; border-bottom: 1px solid var(--line); }
+  .response-head span { color: var(--muted-2); font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
+  .response-head button { border: 0; background: transparent; color: var(--muted-2); cursor: pointer; font-size: 10.5px; padding: 4px; }
+  .response-head button:hover { color: var(--text); }
+  pre {
+    margin: 0;
+    padding: 11px;
+    max-height: 210px;
+    overflow: auto;
+    color: #aab8d2;
+    font: 10.5px/1.65 "Cascadia Code", Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  pre:empty::before { content: "—"; color: var(--muted-2); }
+
+  .logs-panel { margin-top: 18px; }
+  .log-actions { display: flex; align-items: center; gap: 8px; }
+  .logs-head { padding: 13px 17px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted-2);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .07em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  td { padding: 9px 14px; border-bottom: 1px solid rgba(148, 163, 184, .07); color: var(--muted); vertical-align: middle; }
+  tbody tr { cursor: pointer; transition: background .15s; }
+  tbody tr:hover { background: rgba(148, 163, 184, .045); }
+  tbody tr:last-child td { border-bottom: 0; }
+  .log-empty { padding: 26px; text-align: center; color: var(--muted-2); font-size: 11.5px; }
+  .log-time { color: var(--muted-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .log-method { color: var(--accent-2); font: 10px "Cascadia Code", Consolas, monospace; font-weight: 700; }
+  .log-path { color: #b5c3da; font: 10.5px "Cascadia Code", Consolas, monospace; white-space: nowrap; }
+  .log-status { display: inline-flex; align-items: center; min-width: 37px; padding: 1px 6px; border-radius: 5px; font: 10px "Cascadia Code", Consolas, monospace; font-weight: 650; }
+  .log-status.ok { color: #86efac; background: rgba(22, 101, 52, .27); }
+  .log-status.err { color: #fda4af; background: rgba(127, 29, 29, .32); }
+  .log-duration, .log-size { color: var(--muted-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 3px 0;
+    color: var(--muted-2);
+    font-size: 10.5px;
+    flex-wrap: wrap;
+  }
+  .footer-links { display: flex; gap: 15px; flex-wrap: wrap; }
+  .footer a { color: var(--muted); }
+  .footer a:hover { color: var(--text); }
+
+  .toast-stack { position: fixed; z-index: 50; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 40px)); pointer-events: none; }
+  .toast {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 11px 13px;
+    border: 1px solid var(--line-strong);
+    border-radius: 11px;
+    background: rgba(16, 25, 43, .96);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .35);
+    color: #d9e2f2;
+    font-size: 11.5px;
+    pointer-events: auto;
+    animation: toast-in .2s ease both;
+    backdrop-filter: blur(12px);
+  }
+  .toast::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: var(--accent); }
+  .toast.success::before { background: var(--success); }
+  .toast.error::before { background: var(--danger); }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+
+  @media (max-width: 1120px) {
+    .workspace { grid-template-columns: 1fr; }
+    .output-panel { position: static; }
+    .output-body { min-height: 0; }
+  }
+
+  @media (max-width: 820px) {
+    .page { width: min(100% - 28px, 1460px); padding-top: 16px; }
+    .hero { grid-template-columns: 1fr; align-items: start; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .settings { grid-template-columns: 1fr 1fr; }
+    .settings .field:last-child { grid-column: 1 / -1; }
+    .topbar { align-items: flex-start; }
+    .brand p { display: none; }
+  }
+
+  @media (max-width: 540px) {
+    .page { width: calc(100% - 20px); padding-top: 12px; }
+    .topbar { flex-direction: column; align-items: stretch; padding-bottom: 18px; }
+    .top-actions { justify-content: space-between; }
+    .hero-copy h2 { font-size: 24px; }
+    .base-row { flex-wrap: wrap; }
+    .base-row .button { flex: 0 0 auto; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .stat { min-height: 88px; padding: 13px 14px; }
+    .settings, .field-row.duo { grid-template-columns: 1fr; }
+    .settings .field:last-child { grid-column: auto; }
+    .tab { font-size: 11.5px; padding: 0 8px; }
+    .tab-pane, .output-body { padding: 14px; }
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kbd-hint { display: none; }
+    .form-actions { flex-wrap: wrap; }
+    .form-actions .button.grow { flex-basis: 100%; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div>
+        <h1>CosyVoice API 测试台</h1>
+        <p>同进程 HTTP API · 实时合成 · 流式 PCM 播放</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill is-checking" id="servicePill"><span class="dot"></span><span id="serviceText">正在检测服务</span></span>
+      <a class="ghost-link" href="/api/docs" target="_blank" rel="noopener">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M8 7h5M8 11h8M8 15h6"/></svg>
+        Swagger
+      </a>
+      <a class="ghost-link" href="/" target="_blank" rel="noopener">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 10v4a2 2 0 0 1 2 2h12a2 2 0 0 1 2-2v-4"/><path d="M7 10h10M7 6h10M9 14h6"/></svg>
+        WebUI
+      </a>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-copy">
+      <h2>在浏览器里直接<span>验收接口</span></h2>
+      <p>健康检查、音色列表、已保存音色合成、临时参考音频克隆、OpenAI 兼容接口都在这里。请求走当前页面的同源地址，不额外占显存；流式 PCM 会边生成边播放。</p>
+    </div>
+    <div class="config-card">
+      <label for="baseUrl">API 服务地址</label>
+      <div class="base-row">
+        <div class="base-input-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.3 3.6 5 3.6 8S14.4 17.7 12 20M12 4c-2.4 2.3-3.6 5-3.6 8s1.2 5.7 3.6 8"/></svg>
+          <input class="base-input" id="baseUrl" type="url" spellcheck="false" aria-label="API 服务地址" placeholder="http://127.0.0.1:50000">
+        </div>
+        <button class="button primary" id="checkBtn" type="button" title="请求 GET /api/health 并刷新音色">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 11a8 8 0 1 0-3.1-6.3L4 17"/><path d="M4 13a8 8 0 0 0 3.1 6.3L20 7"/></svg>
+          检测
+        </button>
+      </div>
+      <div class="config-foot">
+        <button class="link-button" id="originBtn" type="button">使用当前页面地址</button>
+        <span>同源请求 · 无需鉴权</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="服务概览">
+    <div class="stat">
+      <div class="stat-label">SERVICE</div>
+      <div class="stat-value" id="healthValue">等待检测</div>
+      <div class="stat-sub" id="healthSub">GET /api/health</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">MODEL</div>
+      <div class="stat-value is-small" id="modelValue">—</div>
+      <div class="stat-sub" id="modelSub">模型目录</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">VOICES</div>
+      <div class="stat-value" id="voiceValue">—</div>
+      <div class="stat-sub" id="voiceSub">已保存音色</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">AUDIO / GPU</div>
+      <div class="stat-value is-small" id="srValue">—</div>
+      <div class="stat-sub" id="gpuSub">采样率 / 推理设备</div>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>发起请求</h2>
+        <span class="endpoint-badge" id="activeEndpoint"><span class="method">POST</span><span>/api/tts</span></span>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="接口类型">
+        <button class="tab" type="button" role="tab" aria-selected="true" data-tab="saved" id="tab-saved">已保存音色</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="upload" id="tab-upload">临时参考音频</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="openai" id="tab-openai">OpenAI 兼容</button>
+      </div>
+
+      <form class="tab-pane is-active" id="savedPane" data-endpoint="/api/tts" data-label="已保存音色合成">
+        <div class="field">
+          <label for="ttsText">要合成的文本 <span class="char-count" id="ttsCount">0 / 500</span></label>
+          <textarea class="textarea" id="ttsText" maxlength="500" rows="4" placeholder="输入中文、英文或方言文本…">你好，欢迎使用 CosyVoice。这是一条通过网页测试台发出的合成请求。</textarea>
+        </div>
+
+        <div class="notice" id="voiceEmptyNotice" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9a2 2 0 0 1 3.4 0l6.4 6.4a2 2 0 0 1 0 3.4L13.7 20.1a2 2 0 0 1-3.4 0L3.9 13.7a2 2 0 0 1 0-3.4Z"/></svg>
+          <span>还没有已保存音色。请先在 <a href="/" target="_blank" rel="noopener">WebUI</a> 复刻并保存一个音色，或切换到「临时参考音频」。</span>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="ttsVoice">音色 <span class="optional">spk</span></label>
+            <div class="select-wrap"><select class="select" id="ttsVoice"><option value="">请选择音色</option></select></div>
+          </div>
+          <button class="icon-btn" id="refreshVoicesBtn" type="button" title="刷新音色列表" aria-label="刷新音色列表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 11a8 8 0 1 0-3.1-6.3L4 17"/><path d="M4 13a8 8 0 0 0 3.1 6.3L20 7"/></svg>
+          </button>
+        </div>
+
+        <div class="settings">
+          <div class="field">
+            <label for="ttsSpeed">语速 <span class="optional">speed</span></label>
+            <div class="range-line">
+              <input type="range" id="ttsSpeed" min="0.5" max="2" step="0.05" value="1">
+              <output class="range-value" id="ttsSpeedOut">1.00×</output>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">格式 <span class="optional">format</span></span>
+            <div class="segmented" role="radiogroup" aria-label="输出格式">
+              <label class="seg-option"><input type="radio" name="ttsFormat" value="wav" checked><span>WAV</span></label>
+              <label class="seg-option"><input type="radio" name="ttsFormat" value="pcm"><span>PCM</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">流式 <span class="optional">stream</span></span>
+            <div class="switch-line">
+              <label class="switch"><input type="checkbox" id="ttsStream"><span class="switch-track"></span></label>
+              <label class="switch-label" for="ttsStream">边生成边返回</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button class="button primary grow" type="submit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h14v16H5Z"/><path d="m9 10 6 4-6 4Z"/></svg>
+            合成语音
+          </button>
+          <button class="button subtle" type="button" data-copy-curl="saved">复制 cURL</button>
+          <span class="kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+        </div>
+      </form>
+
+      <form class="tab-pane" id="uploadPane" data-endpoint="/api/tts/upload" data-label="临时参考音频合成">
+        <div class="field">
+          <label for="uploadText">要合成的文本 <span class="char-count" id="uploadCount">0 / 500</span></label>
+          <textarea class="textarea" id="uploadText" maxlength="500" rows="3" placeholder="输入要合成的文本…">这是通过临时上传参考音频合成的一段测试语音。</textarea>
+        </div>
+
+        <div class="field">
+          <label>参考音频 <span class="optional">prompt_wav · 必填</span></label>
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择或拖入参考音频">
+            <input type="file" id="promptFile" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a">
+            <div class="dropzone-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 16v-7M9 12l3-3 3 3"/><path d="M5 18a7 7 0 1 0 14 0"/><path d="M5 9a7 7 0 0 1 14 0"/></svg>
+            </div>
+            <div class="dropzone-text">
+              <strong id="fileTitle">拖入音频，或点击选择文件</strong>
+              <span id="fileMeta">WAV / MP3 / FLAC · 建议 16 kHz 以上、3–30 秒</span>
+            </div>
+            <button class="file-clear" id="clearFileBtn" type="button" title="移除文件" aria-label="移除文件" hidden>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <div class="mini-row">
+            <button class="link-button" id="sampleBtn" type="button">载入示例参考音频</button>
+            <span class="mini-hint">示例来自 asset/zero_shot_prompt.wav</span>
+          </div>
+          <audio id="filePreview" controls hidden style="width:100%;height:36px;margin-top:9px"></audio>
+        </div>
+
+        <div class="field-row duo" style="margin-bottom:15px">
+          <div class="field">
+            <label>克隆模式 <span class="optional">mode</span></label>
+            <div class="segmented" role="radiogroup" aria-label="克隆模式">
+              <label class="seg-option"><input type="radio" name="uploadMode" value="zero_shot" checked><span>零样本</span></label>
+              <label class="seg-option"><input type="radio" name="uploadMode" value="cross_lingual"><span>跨语种</span></label>
+              <label class="seg-option"><input type="radio" name="uploadMode" value="instruct"><span>指令</span></label>
+            </div>
+          </div>
+          <div class="field" id="promptTextField">
+            <label for="promptText">参考音频逐字稿 <span class="optional">prompt_text</span></label>
+            <input class="input" id="promptText" type="text" placeholder="与参考音频内容逐字一致" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="field" id="instructField" hidden>
+          <label for="instructText">风格指令 <span class="optional">instruct</span></label>
+          <input class="input" id="instructText" type="text" placeholder="例如：请用四川话表达。">
+        </div>
+
+        <div class="settings">
+          <div class="field">
+            <label for="uploadSpeed">语速 <span class="optional">speed</span></label>
+            <div class="range-line">
+              <input type="range" id="uploadSpeed" min="0.5" max="2" step="0.05" value="1">
+              <output class="range-value" id="uploadSpeedOut">1.00×</output>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">格式 <span class="optional">format</span></span>
+            <div class="segmented" role="radiogroup" aria-label="输出格式">
+              <label class="seg-option"><input type="radio" name="uploadFormat" value="wav" checked><span>WAV</span></label>
+              <label class="seg-option"><input type="radio" name="uploadFormat" value="pcm"><span>PCM</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">流式 <span class="optional">stream</span></span>
+            <div class="switch-line">
+              <label class="switch"><input type="checkbox" id="uploadStream"><span class="switch-track"></span></label>
+              <label class="switch-label" for="uploadStream">边生成边返回</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button class="button primary grow" type="submit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h14v16H5Z"/><path d="m9 10 6 4-6 4Z"/></svg>
+            上传并合成
+          </button>
+          <button class="button subtle" type="button" data-copy-curl="upload">复制 cURL</button>
+          <span class="kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+        </div>
+      </form>
+
+      <form class="tab-pane" id="openaiPane" data-endpoint="/v1/audio/speech" data-label="OpenAI 兼容合成">
+        <div class="field">
+          <label for="openaiInput">输入文本 <span class="optional">input</span> <span class="char-count" id="openaiCount">0 / 500</span></label>
+          <textarea class="textarea" id="openaiInput" maxlength="500" rows="4" placeholder="输入要合成的文本…">这是一条通过 OpenAI 兼容接口发出的合成请求。</textarea>
+        </div>
+
+        <div class="field-row duo">
+          <div class="field">
+            <label for="openaiModel">模型 <span class="optional">model</span></label>
+            <input class="input" id="openaiModel" type="text" value="fun-cosyvoice3" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="openaiVoice">音色 <span class="optional">voice</span></label>
+            <div class="select-wrap"><select class="select" id="openaiVoice"><option value="default">default（列表第一个）</option></select></div>
+          </div>
+        </div>
+
+        <div class="settings">
+          <div class="field">
+            <label for="openaiSpeed">语速 <span class="optional">speed</span></label>
+            <div class="range-line">
+              <input type="range" id="openaiSpeed" min="0.5" max="2" step="0.05" value="1">
+              <output class="range-value" id="openaiSpeedOut">1.00×</output>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">格式 <span class="optional">response_format</span></span>
+            <div class="segmented" role="radiogroup" aria-label="输出格式">
+              <label class="seg-option"><input type="radio" name="openaiFormat" value="wav" checked><span>WAV</span></label>
+              <label class="seg-option"><input type="radio" name="openaiFormat" value="pcm"><span>PCM</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">流式 <span class="optional">stream</span></span>
+            <div class="switch-line">
+              <label class="switch"><input type="checkbox" id="openaiStream"><span class="switch-track"></span></label>
+              <label class="switch-label" for="openaiStream">边生成边返回</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button class="button primary grow" type="submit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h14v16H5Z"/><path d="m9 10 6 4-6 4Z"/></svg>
+            调用 /v1/audio/speech
+          </button>
+          <button class="button subtle" type="button" data-copy-curl="openai">复制 cURL</button>
+          <span class="kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+        </div>
+      </form>
+    </section>
+
+    <aside class="panel output-panel">
+      <div class="panel-head">
+        <h2>响应与播放</h2>
+        <div class="output-head-actions">
+          <span class="live-dot" id="liveDot">IDLE</span>
+          <button class="link-button" id="cancelBtn" type="button" hidden>取消请求</button>
+        </div>
+      </div>
+      <div class="output-body">
+        <div class="empty-output" id="emptyOutput">
+          <div>
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12v3a2 2 0 0 1 2 2h12a2 2 0 0 1 2-2v-3"/><path d="M8 12h8M8 8h8M8 16h8"/><path d="M7 4h10"/></svg>
+            </div>
+            <h3>等待你的第一条请求</h3>
+            <p>合成完成后会在这里播放音频，并显示状态码、首字节时延和音频参数。</p>
+          </div>
+        </div>
+
+        <div class="audio-stage" id="audioStage" hidden>
+          <div class="result-hero">
+            <div class="signal" id="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div style="min-width:0">
+              <h3 class="result-title" id="resultTitle">合成完成</h3>
+              <p class="result-sub" id="resultSub">—</p>
+              <span class="result-badge" id="resultBadge">200 OK</span>
+            </div>
+          </div>
+          <audio id="audioPlayer" controls autoplay></audio>
+          <div class="metrics">
+            <div class="metric"><div class="metric-label">首字节</div><div class="metric-value" id="mTtfb">—</div></div>
+            <div class="metric"><div class="metric-label">总耗时</div><div class="metric-value" id="mTotal">—</div></div>
+            <div class="metric"><div class="metric-label">音频时长</div><div class="metric-value" id="mDuration">—</div></div>
+            <div class="metric"><div class="metric-label">采样率</div><div class="metric-value" id="mRate">—</div></div>
+            <div class="metric"><div class="metric-label">格式</div><div class="metric-value" id="mFormat">—</div></div>
+            <div class="metric"><div class="metric-label">大小</div><div class="metric-value" id="mSize">—</div></div>
+          </div>
+          <div class="result-actions">
+            <a class="button primary" id="downloadBtn" href="#" download="cosyvoice.wav">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 20h14"/></svg>
+              下载
+            </a>
+            <button class="button" id="stopBtn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 7h10v10H7Z"/></svg>
+              停止播放
+            </button>
+          </div>
+        </div>
+
+        <div class="error-stage" id="errorStage" hidden>
+          <div class="error-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><path d="M10.3 3.9a2 2 0 0 1 3.4 0l6.4 6.4a2 2 0 0 1 0 3.4L13.7 20.1a2 2 0 0 1-3.4 0L3.9 13.7a2 2 0 0 1 0-3.4Z"/></svg>
+            <span id="errorTitle">请求失败</span>
+          </div>
+          <p class="error-message" id="errorMessage">—</p>
+          <span class="error-status" id="errorStatus">—</span>
+        </div>
+
+        <div class="response-block">
+          <div class="response-head">
+            <span>RESPONSE</span>
+            <button id="copyResponseBtn" type="button">复制</button>
+          </div>
+          <pre id="responseBody">尚未发送请求。连接成功后这里会显示接口返回的元数据。</pre>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="panel logs-panel">
+    <div class="panel-head logs-head">
+      <h2>请求日志 <span class="sub" id="logCount">0 条</span></h2>
+      <div class="log-actions">
+        <button class="link-button" id="clearLogBtn" type="button">清空</button>
+      </div>
+    </div>
+    <div class="log-empty" id="logEmpty">还没有请求记录。点击「检测」或合成语音后，这里会记录每一次 API 调用的耗时与结果。</div>
+    <div class="table-wrap" id="logTableWrap" hidden>
+      <table>
+        <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>大小</th><th>说明</th></tr></thead>
+        <tbody id="logBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>CosyVoice local API tester · 每个请求串行占用同一个 GPU 模型实例</span>
+    <div class="footer-links">
+      <a href="/api/docs" target="_blank" rel="noopener">Swagger 文档</a>
+      <a href="/api/openapi.json" target="_blank" rel="noopener">OpenAPI JSON</a>
+      <a href="/api/health" target="_blank" rel="noopener">/api/health</a>
+      <a href="/api/voices" target="_blank" rel="noopener">/api/voices</a>
+    </div>
+  </footer>
+</div>
+
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const SAMPLE_TEXT = "希望你以后能够做的比我还好呦。";
+
+  const state = {
+    base: "",
+    voices: [],
+    busy: false,
+    abort: null,
+    online: false,
+    health: null,
+    playing: false,
+    audioUrl: null,
+    audioBlob: null,
+    pcm: null,
+    activeTab: "saved",
+    logs: [],
+  };
+
+  const el = {
+    baseInput: $("#baseUrl"),
+    checkBtn: $("#checkBtn"),
+    originBtn: $("#originBtn"),
+    servicePill: $("#servicePill"),
+    serviceText: $("#serviceText"),
+    healthValue: $("#healthValue"),
+    healthSub: $("#healthSub"),
+    modelValue: $("#modelValue"),
+    modelSub: $("#modelSub"),
+    voiceValue: $("#voiceValue"),
+    voiceSub: $("#voiceSub"),
+    srValue: $("#srValue"),
+    gpuSub: $("#gpuSub"),
+    activeEndpoint: $("#activeEndpoint"),
+    voiceEmptyNotice: $("#voiceEmptyNotice"),
+    ttsVoice: $("#ttsVoice"),
+    openaiVoice: $("#openaiVoice"),
+    refreshVoicesBtn: $("#refreshVoicesBtn"),
+    emptyOutput: $("#emptyOutput"),
+    audioStage: $("#audioStage"),
+    errorStage: $("#errorStage"),
+    errorTitle: $("#errorTitle"),
+    errorMessage: $("#errorMessage"),
+    errorStatus: $("#errorStatus"),
+    audioPlayer: $("#audioPlayer"),
+    resultTitle: $("#resultTitle"),
+    resultSub: $("#resultSub"),
+    resultBadge: $("#resultBadge"),
+    signal: $("#signal"),
+    liveDot: $("#liveDot"),
+    cancelBtn: $("#cancelBtn"),
+    responseBody: $("#responseBody"),
+    copyResponseBtn: $("#copyResponseBtn"),
+    downloadBtn: $("#downloadBtn"),
+    stopBtn: $("#stopBtn"),
+    mTtfb: $("#mTtfb"),
+    mTotal: $("#mTotal"),
+    mDuration: $("#mDuration"),
+    mRate: $("#mRate"),
+    mFormat: $("#mFormat"),
+    mSize: $("#mSize"),
+    logBody: $("#logBody"),
+    logCount: $("#logCount"),
+    logEmpty: $("#logEmpty"),
+    logTableWrap: $("#logTableWrap"),
+    clearLogBtn: $("#clearLogBtn"),
+    toastStack: $("#toastStack"),
+    promptFile: $("#promptFile"),
+    dropzone: $("#dropzone"),
+    fileTitle: $("#fileTitle"),
+    fileMeta: $("#fileMeta"),
+    clearFileBtn: $("#clearFileBtn"),
+    filePreview: $("#filePreview"),
+    sampleBtn: $("#sampleBtn"),
+    promptTextField: $("#promptTextField"),
+    instructField: $("#instructField"),
+    promptText: $("#promptText"),
+    instructText: $("#instructText"),
+  };
+
+  const encoder = new TextEncoder();
+
+  function defaultBase() {
+    if (location.protocol === "file:") return "http://127.0.0.1:50000";
+    return location.origin;
+  }
+
+  function normalizeBase(value) {
+    let v = String(value || "").trim();
+    if (!v) return defaultBase();
+    if (!/^https?:\/\//i.test(v)) v = "http://" + v;
+    return v.replace(/\/+$/, "");
+  }
+
+  function apiUrl(path) {
+    return normalizeBase(state.base) + path;
+  }
+
+  function storeBase(value) {
+    try { localStorage.setItem("cosyvoice.tester.base", value); } catch (_) { /* ignore */ }
+  }
+
+  function initBase() {
+    let saved = "";
+    try { saved = localStorage.getItem("cosyvoice.tester.base") || ""; } catch (_) { /* ignore */ }
+    state.base = normalizeBase(saved);
+    el.baseInput.value = state.base;
+  }
+
+  function setPill(kind, text) {
+    el.servicePill.classList.remove("is-online", "is-offline", "is-checking");
+    el.servicePill.classList.add("is-" + kind);
+    el.serviceText.textContent = text;
+  }
+
+  function setLive(text, active = false) {
+    el.liveDot.textContent = text;
+    el.liveDot.classList.toggle("is-active", active);
+    el.signal.classList.toggle("is-active", active);
+  }
+
+  function fmtMs(ms) {
+    if (!Number.isFinite(ms)) return "—";
+    if (ms >= 1000) return (ms / 1000).toFixed(2) + " s";
+    return Math.round(ms) + " ms";
+  }
+
+  function fmtBytes(n) {
+    if (!Number.isFinite(n) || n < 0) return "—";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1024 / 1024).toFixed(2) + " MB";
+  }
+
+  function fmtDuration(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "—";
+    return seconds.toFixed(2) + " s";
+  }
+
+  function basename(path) {
+    return String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "—";
+  }
+
+  function toast(message, kind = "info", timeout = 4200) {
+    const node = document.createElement("div");
+    node.className = "toast " + kind;
+    node.textContent = message;
+    el.toastStack.appendChild(node);
+    setTimeout(() => {
+      node.style.opacity = "0";
+      node.style.transform = "translateY(8px)";
+      setTimeout(() => node.remove(), 180);
+    }, timeout);
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("已复制到剪贴板", "success");
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); toast("已复制到剪贴板", "success"); }
+      catch (err) { toast("复制失败，请手动选择文本", "error"); }
+      ta.remove();
+    }
+  }
+
+  function showResponse(data) {
+    if (typeof data === "string") {
+      el.responseBody.textContent = data;
+      return;
+    }
+    try { el.responseBody.textContent = JSON.stringify(data, null, 2); }
+    catch (_) { el.responseBody.textContent = String(data); }
+  }
+
+  function hideResult() {
+    el.emptyOutput.hidden = false;
+    el.audioStage.hidden = true;
+    el.errorStage.hidden = true;
+  }
+
+  function showError(title, message, statusText = "") {
+    el.emptyOutput.hidden = true;
+    el.audioStage.hidden = true;
+    el.errorStage.hidden = false;
+    el.errorTitle.textContent = title;
+    el.errorMessage.textContent = message || "未知错误";
+    el.errorStatus.textContent = statusText || "—";
+    el.errorStatus.hidden = !statusText;
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    el.checkBtn.disabled = busy;
+    el.refreshVoicesBtn.disabled = busy;
+    el.cancelBtn.hidden = !busy;
+    $$(".tab-pane button[type=submit]").forEach((btn) => { btn.disabled = busy; });
+    $$(".tab").forEach((btn) => { btn.disabled = busy; });
+    if (busy) setLive("RUNNING", true);
+    else if (state.playing) setLive("PLAYING", true);
+    else setLive("IDLE", false);
+  }
+
+  function stopPlayback() {
+    try { el.audioPlayer.pause(); } catch (_) { /* ignore */ }
+    if (state.pcm) {
+      try { state.pcm.stop(); } catch (_) { /* ignore */ }
+      state.pcm = null;
+    }
+    state.playing = false;
+    setLive("IDLE", false);
+  }
+
+  function resetAudioUrl() {
+    if (state.audioUrl) {
+      try { URL.revokeObjectURL(state.audioUrl); } catch (_) { /* ignore */ }
+      state.audioUrl = null;
+    }
+  }
+
+  function updateCount(input, output) {
+    const n = input.value.length;
+    output.textContent = n + " / 500";
+  }
+
+  function currentSpeed(id, outId) {
+    const input = $("#" + id);
+    const out = $("#" + outId);
+    const value = Number(input.value);
+    if (out) out.textContent = value.toFixed(2) + "×";
+    return value;
+  }
+
+  function bindRange(id, outId) {
+    const input = $("#" + id);
+    const out = $("#" + outId);
+    const update = () => currentSpeed(id, outId);
+    input.addEventListener("input", update);
+    update();
+  }
+
+  function radioValue(name) {
+    const node = document.querySelector(`input[name="${name}"]:checked`);
+    return node ? node.value : "";
+  }
+
+  function parseDetail(raw) {
+    if (!raw) return "";
+    try {
+      const data = JSON.parse(raw);
+      if (typeof data.detail === "string") return data.detail;
+      if (Array.isArray(data.detail)) {
+        return data.detail.map((item) => {
+          const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
+          return [loc, item.msg].filter(Boolean).join(": ");
+        }).join("; ");
+      }
+      return JSON.stringify(data);
+    } catch (_) {
+      return String(raw).slice(0, 900);
+    }
+  }
+
+  function addLog(entry) {
+    state.logs.push(entry);
+    if (state.logs.length > 40) state.logs.shift();
+    renderLogs();
+  }
+
+  function renderLogs() {
+    const count = state.logs.length;
+    el.logCount.textContent = count + " 条";
+    el.logEmpty.hidden = count > 0;
+    el.logTableWrap.hidden = count === 0;
+    el.logBody.replaceChildren();
+
+    state.logs.slice().reverse().forEach((entry) => {
+      const tr = document.createElement("tr");
+      tr.title = "点击查看该请求的响应";
+      const tdTime = document.createElement("td");
+      tdTime.className = "log-time";
+      tdTime.textContent = entry.time;
+      const tdMethod = document.createElement("td");
+      tdMethod.className = "log-method";
+      tdMethod.textContent = entry.method;
+      const tdPath = document.createElement("td");
+      tdPath.className = "log-path";
+      tdPath.textContent = entry.path;
+      const tdStatus = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "log-status " + (entry.ok ? "ok" : "err");
+      badge.textContent = entry.status || "ERR";
+      tdStatus.appendChild(badge);
+      const tdDuration = document.createElement("td");
+      tdDuration.className = "log-duration";
+      tdDuration.textContent = fmtMs(entry.duration);
+      const tdSize = document.createElement("td");
+      tdSize.className = "log-size";
+      tdSize.textContent = entry.size ? fmtBytes(entry.size) : "—";
+      const tdNote = document.createElement("td");
+      tdNote.textContent = entry.note || "";
+      tr.append(tdTime, tdMethod, tdPath, tdStatus, tdDuration, tdSize, tdNote);
+      tr.addEventListener("click", () => {
+        if (entry.detail !== undefined) showResponse(entry.detail);
+      });
+      el.logBody.appendChild(tr);
+    });
+  }
+
+  function record({ method, path, status, duration, size, ok, note, detail }) {
+    addLog({
+      method,
+      path,
+      status: String(status || "ERR"),
+      duration,
+      size,
+      ok: Boolean(ok),
+      time: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+      note: note || "",
+      detail,
+    });
+  }
+
+  function renderHealth(data) {
+    el.healthValue.textContent = data.status === "ok" ? "服务在线" : (data.status || "未知");
+    el.modelValue.textContent = basename(data.model_dir);
+    el.modelValue.title = data.model_dir || "";
+    el.modelSub.textContent = data.model_dir || "模型目录";
+    el.modelSub.title = data.model_dir || "";
+    el.voiceValue.textContent = (data.voices || []).length + " 个";
+    el.voiceSub.textContent = (data.voices || []).join("、") || "还没有保存音色";
+    el.voiceSub.title = (data.voices || []).join("、");
+    el.srValue.textContent = data.sample_rate ? (data.sample_rate / 1000).toFixed(1) + " kHz" : "—";
+    const gpu = data.gpu || data.device || "—";
+    el.gpuSub.textContent = gpu;
+    el.gpuSub.title = gpu;
+  }
+
+  function resetHealthCards() {
+    el.healthValue.textContent = "连接失败";
+    el.modelValue.textContent = "—";
+    el.modelSub.textContent = "模型目录";
+    el.voiceValue.textContent = "—";
+    el.voiceSub.textContent = "已保存音色";
+    el.srValue.textContent = "—";
+    el.gpuSub.textContent = "采样率 / 推理设备";
+  }
+
+  function applyVoices(voices) {
+    state.voices = Array.isArray(voices) ? voices : [];
+    const currentTts = el.ttsVoice.value;
+    const currentOpenai = el.openaiVoice.value;
+
+    el.ttsVoice.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = state.voices.length ? "请选择音色" : "还没有已保存音色";
+    el.ttsVoice.appendChild(placeholder);
+    state.voices.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      el.ttsVoice.appendChild(opt);
+    });
+    if (state.voices.includes(currentTts)) el.ttsVoice.value = currentTts;
+    else if (state.voices.length) el.ttsVoice.value = state.voices[0];
+
+    el.openaiVoice.replaceChildren();
+    const first = document.createElement("option");
+    first.value = "default";
+    first.textContent = "default（列表第一个）";
+    el.openaiVoice.appendChild(first);
+    state.voices.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      el.openaiVoice.appendChild(opt);
+    });
+    if (state.voices.includes(currentOpenai)) el.openaiVoice.value = currentOpenai;
+    else el.openaiVoice.value = state.voices.length ? state.voices[0] : "default";
+
+    el.voiceEmptyNotice.hidden = state.voices.length > 0;
+    el.voiceValue.textContent = state.voices.length + " 个";
+    el.voiceSub.textContent = state.voices.join("、") || "还没有保存音色";
+    el.voiceSub.title = state.voices.join("、");
+  }
+
+  async function fetchHealth(options = {}) {
+    const { silent = false } = options;
+    setPill("checking", "正在检测服务");
+    const started = performance.now();
+    try {
+      const response = await fetch(apiUrl("/api/health"), { cache: "no-store" });
+      const raw = await response.text();
+      const duration = performance.now() - started;
+      let data;
+      try { data = JSON.parse(raw); } catch (_) { data = null; }
+      if (!response.ok) {
+        throw new Error("HTTP " + response.status + " " + parseDetail(raw));
+      }
+      if (!data) throw new Error("健康检查返回的不是 JSON");
+      state.online = true;
+      state.health = data;
+      setPill("online", "服务在线");
+      renderHealth(data);
+      if (Array.isArray(data.voices)) applyVoices(data.voices);
+      el.healthSub.textContent = "GET /api/health · " + fmtMs(duration);
+      showResponse(data);
+      record({
+        method: "GET",
+        path: "/api/health",
+        status: response.status,
+        duration,
+        size: encoder.encode(raw).length,
+        ok: true,
+        note: data.gpu || data.device || "健康检查",
+        detail: data,
+      });
+      if (!silent) toast("连接成功，服务在线", "success");
+    } catch (error) {
+      state.online = false;
+      setPill("offline", "服务不可用");
+      resetHealthCards();
+      el.healthSub.textContent = "GET /api/health · 失败";
+      showError("无法连接 API", friendlyNetworkError(error), "NETWORK");
+      record({
+        method: "GET",
+        path: "/api/health",
+        status: "ERR",
+        duration: performance.now() - started,
+        ok: false,
+        note: error.message,
+        detail: { error: error.message },
+      });
+      if (!silent) toast(friendlyNetworkError(error), "error", 6000);
+    }
+  }
+
+  async function fetchVoices(options = {}) {
+    const { silent = false } = options;
+    const started = performance.now();
+    el.refreshVoicesBtn.classList.add("is-spinning");
+    try {
+      const response = await fetch(apiUrl("/api/voices"), { cache: "no-store" });
+      const raw = await response.text();
+      const duration = performance.now() - started;
+      if (!response.ok) throw new Error("HTTP " + response.status + " " + parseDetail(raw));
+      const data = JSON.parse(raw);
+      applyVoices(data.voices || []);
+      record({
+        method: "GET",
+        path: "/api/voices",
+        status: response.status,
+        duration,
+        size: encoder.encode(raw).length,
+        ok: true,
+        note: (data.voices || []).length + " 个音色",
+        detail: data,
+      });
+      if (!silent) toast("音色列表已刷新", "success");
+    } catch (error) {
+      record({
+        method: "GET",
+        path: "/api/voices",
+        status: "ERR",
+        duration: performance.now() - started,
+        ok: false,
+        note: error.message,
+        detail: { error: error.message },
+      });
+      if (!silent) toast("刷新音色失败：" + friendlyNetworkError(error), "error", 6000);
+    } finally {
+      el.refreshVoicesBtn.classList.remove("is-spinning");
+    }
+  }
+
+  function friendlyNetworkError(error) {
+    const message = error && error.message ? error.message : String(error);
+    if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
+      return "无法连接该地址。请确认服务已启动、地址/端口正确；若跨域访问，需要服务端允许 CORS。";
+    }
+    return message;
+  }
+
+  function setTab(name) {
+    if (state.busy) return;
+    state.activeTab = name;
+    $$(".tab").forEach((btn) => {
+      btn.setAttribute("aria-selected", String(btn.dataset.tab === name));
+    });
+    $$(".tab-pane").forEach((pane) => pane.classList.toggle("is-active", pane.id === name + "Pane"));
+    const pane = $("#" + name + "Pane");
+    const endpoint = pane.dataset.endpoint;
+    el.activeEndpoint.replaceChildren();
+    const method = document.createElement("span");
+    method.className = "method";
+    method.textContent = "POST";
+    const path = document.createElement("span");
+    path.textContent = endpoint;
+    el.activeEndpoint.append(method, path);
+    el.activeEndpoint.title = endpoint;
+  }
+
+  function validateText(text, label) {
+    if (!text.trim()) throw new Error(label + "不能为空");
+  }
+
+  function saveRequestCopy(text) {
+    copyText(text).catch(() => {});
+  }
+
+  function curlForTab(name) {
+    const base = normalizeBase(state.base);
+    if (name === "saved") {
+      const body = {
+        text: $("#ttsText").value.trim(),
+        spk: el.ttsVoice.value,
+        speed: Number($("#ttsSpeed").value),
+        format: radioValue("ttsFormat"),
+        stream: $("#ttsStream").checked,
+      };
+      return "curl -X POST " + shellQuote(base + "/api/tts") +
+        " -H \"Content-Type: application/json\"" +
+        " -d " + shellQuote(JSON.stringify(body)) +
+        " -o out." + body.format;
+    }
+    if (name === "upload") {
+      const mode = radioValue("uploadMode");
+      const format = radioValue("uploadFormat");
+      const file = el.promptFile.files[0];
+      const lines = [
+        "curl -X POST " + shellQuote(base + "/api/tts/upload"),
+        "  -F " + shellQuote("text=" + $("#uploadText").value.trim()),
+        "  -F " + shellQuote("prompt_wav=@" + (file ? file.name : "reference.wav")),
+        "  -F " + shellQuote("mode=" + mode),
+        "  -F " + shellQuote("format=" + format),
+        "  -F " + shellQuote("speed=" + $("#uploadSpeed").value),
+        "  -F " + shellQuote("stream=" + String($("#uploadStream").checked)),
+      ];
+      if (mode === "zero_shot") lines.push("  -F " + shellQuote("prompt_text=" + el.promptText.value.trim()));
+      if (mode === "instruct") lines.push("  -F " + shellQuote("instruct=" + el.instructText.value.trim()));
+      lines.push("  -o out." + format);
+      return lines.join(" \\\n");
+    }
+    const body = {
+      model: $("#openaiModel").value.trim() || "fun-cosyvoice3",
+      input: $("#openaiInput").value.trim(),
+      voice: el.openaiVoice.value,
+      speed: Number($("#openaiSpeed").value),
+      response_format: radioValue("openaiFormat"),
+      stream: $("#openaiStream").checked,
+    };
+    return "curl -X POST " + shellQuote(base + "/v1/audio/speech") +
+      " -H \"Content-Type: application/json\"" +
+      " -d " + shellQuote(JSON.stringify(body)) +
+      " -o out." + body.response_format;
+  }
+
+  function shellQuote(value) {
+    return "'" + String(value).replace(/'/g, "'\\''") + "'";
+  }
+
+  function buildSavedRequest() {
+    const text = $("#ttsText").value.trim();
+    validateText(text, "文本");
+    const spk = el.ttsVoice.value.trim();
+    if (!spk) {
+      throw new Error(state.voices.length ? "请选择音色" : "还没有已保存音色，请先在 WebUI 保存一个音色");
+    }
+    const format = radioValue("ttsFormat");
+    const stream = $("#ttsStream").checked;
+    const bodyObj = {
+      text,
+      spk,
+      speed: Number($("#ttsSpeed").value),
+      format,
+      stream,
+    };
+    return {
+      path: "/api/tts",
+      label: "已保存音色 · " + spk,
+      format,
+      stream,
+      body: JSON.stringify(bodyObj),
+      headers: { "Content-Type": "application/json" },
+      requestDetail: { method: "POST", path: "/api/tts", body: bodyObj },
+    };
+  }
+
+  function buildUploadRequest() {
+    const text = $("#uploadText").value.trim();
+    validateText(text, "文本");
+    const file = el.promptFile.files[0];
+    if (!file) throw new Error("请选择参考音频");
+    const mode = radioValue("uploadMode");
+    const promptText = el.promptText.value.trim();
+    const instruct = el.instructText.value.trim();
+    if (mode === "zero_shot" && !promptText) throw new Error("零样本模式需要填写参考音频逐字稿");
+    if (mode === "instruct" && !instruct) throw new Error("指令模式需要填写风格指令");
+
+    const form = new FormData();
+    const format = radioValue("uploadFormat");
+    const stream = $("#uploadStream").checked;
+    form.append("text", text);
+    form.append("prompt_wav", file, file.name);
+    form.append("mode", mode);
+    form.append("speed", $("#uploadSpeed").value);
+    form.append("format", format);
+    form.append("stream", String(stream));
+    if (mode === "zero_shot") form.append("prompt_text", promptText);
+    if (mode === "instruct") form.append("instruct", instruct);
+
+    const requestDetail = {
+      method: "POST",
+      path: "/api/tts/upload",
+      fields: {
+        text,
+        mode,
+        prompt_text: mode === "zero_shot" ? promptText : "",
+        instruct: mode === "instruct" ? instruct : "",
+        speed: Number($("#uploadSpeed").value),
+        format,
+        stream,
+      },
+      file: { name: file.name, size: file.size, type: file.type },
+    };
+    return {
+      path: "/api/tts/upload",
+      label: "临时参考音频 · " + mode,
+      format,
+      stream,
+      body: form,
+      headers: {},
+      requestDetail,
+    };
+  }
+
+  function buildOpenAIRequest() {
+    const input = $("#openaiInput").value.trim();
+    validateText(input, "输入文本");
+    const format = radioValue("openaiFormat");
+    const stream = $("#openaiStream").checked;
+    const bodyObj = {
+      model: $("#openaiModel").value.trim() || "fun-cosyvoice3",
+      input,
+      voice: el.openaiVoice.value || "default",
+      speed: Number($("#openaiSpeed").value),
+      response_format: format,
+      stream,
+    };
+    return {
+      path: "/v1/audio/speech",
+      label: "OpenAI 兼容 · " + bodyObj.voice,
+      format,
+      stream,
+      body: JSON.stringify(bodyObj),
+      headers: { "Content-Type": "application/json" },
+      requestDetail: { method: "POST", path: "/v1/audio/speech", body: bodyObj },
+    };
+  }
+
+  function buildRequest(tab) {
+    if (tab === "saved") return buildSavedRequest();
+    if (tab === "upload") return buildUploadRequest();
+    return buildOpenAIRequest();
+  }
+
+  function pcmBytesToFloat32(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const count = Math.floor(bytes.byteLength / 2);
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = Math.max(-1, Math.min(1, view.getInt16(i * 2, true) / 32768));
+    }
+    return out;
+  }
+
+  function makePcmPlayer(sampleRate) {
+    let ctx;
+    try {
+      ctx = new AudioContext({ sampleRate });
+    } catch (_) {
+      ctx = new AudioContext();
+    }
+    const sources = new Set();
+    let nextAt = ctx.currentTime + 0.14;
+
+    const play = (samples) => {
+      if (!samples.length) return;
+      const buffer = ctx.createBuffer(1, samples.length, sampleRate);
+      buffer.copyToChannel(samples, 0);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      const startAt = Math.max(ctx.currentTime + 0.06, nextAt);
+      source.start(startAt);
+      nextAt = startAt + buffer.duration;
+      sources.add(source);
+      source.onended = () => sources.delete(source);
+    };
+
+    return {
+      play,
+      resume: () => ctx.resume(),
+      stop: () => {
+        sources.forEach((source) => {
+          try { source.stop(); } catch (_) { /* ignore */ }
+        });
+        sources.clear();
+        try { ctx.close(); } catch (_) { /* ignore */ }
+      },
+    };
+  }
+
+  async function consumePcm(response, sampleRate, stream, started) {
+    const reader = response.body.getReader();
+    const player = makePcmPlayer(sampleRate);
+    await player.resume();
+    state.pcm = player;
+    let carry = new Uint8Array(0);
+    let firstByteAt = null;
+    let totalBytes = 0;
+    let totalSamples = 0;
+
+    if (!stream) {
+      const buffer = new Uint8Array(await response.arrayBuffer());
+      totalBytes = buffer.byteLength;
+      firstByteAt = performance.now();
+      const samples = pcmBytesToFloat32(buffer);
+      totalSamples = samples.length;
+      player.play(samples);
+      return { firstByteAt, totalBytes, totalSamples };
+    }
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (firstByteAt === null) firstByteAt = performance.now();
+      totalBytes += value.byteLength;
+      let merged;
+      if (carry.byteLength) {
+        merged = new Uint8Array(carry.byteLength + value.byteLength);
+        merged.set(carry, 0);
+        merged.set(value, carry.byteLength);
+      } else {
+        merged = value;
+      }
+      const evenLength = merged.byteLength - (merged.byteLength % 2);
+      if (evenLength > 0) {
+        const soundBytes = merged.subarray(0, evenLength);
+        const samples = pcmBytesToFloat32(soundBytes);
+        player.play(samples);
+        totalSamples += samples.length;
+      }
+      carry = merged.slice(evenLength);
+    }
+    return { firstByteAt, totalBytes, totalSamples };
+  }
+
+  function repairWavHeader(buffer) {
+    if (buffer.byteLength < 44) return buffer;
+    const view = new DataView(buffer);
+    const tag = (offset, length) => {
+      let text = "";
+      for (let i = 0; i < length; i++) text += String.fromCharCode(view.getUint8(offset + i));
+      return text;
+    };
+    if (tag(0, 4) !== "RIFF" || tag(8, 4) !== "WAVE") return buffer;
+
+    let offset = 12;
+    while (offset + 8 <= buffer.byteLength) {
+      const id = tag(offset, 4);
+      const size = view.getUint32(offset + 4, true);
+      if (id === "data") {
+        view.setUint32(offset + 4, buffer.byteLength - offset - 8, true);
+        break;
+      }
+      if (size === 0xFFFFFFFF) break;
+      offset += 8 + size + (size % 2);
+    }
+    view.setUint32(4, buffer.byteLength - 8, true);
+    return buffer;
+  }
+
+  async function consumeWav(response, stream) {
+    if (!stream) {
+      const firstByteAt = performance.now();
+      const buffer = await response.arrayBuffer();
+      return { firstByteAt, buffer, totalBytes: buffer.byteLength };
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    let firstByteAt = null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (firstByteAt === null) firstByteAt = performance.now();
+      chunks.push(value);
+      totalBytes += value.byteLength;
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    chunks.forEach((chunk) => { merged.set(chunk, offset); offset += chunk.byteLength; });
+    return { firstByteAt, buffer: repairWavHeader(merged), totalBytes };
+  }
+
+  function playWav(buffer) {
+    if (state.pcm) {
+      try { state.pcm.stop(); } catch (_) { /* ignore */ }
+      state.pcm = null;
+    }
+    resetAudioUrl();
+    const blob = new Blob([buffer], { type: "audio/wav" });
+    state.audioBlob = blob;
+    state.audioUrl = URL.createObjectURL(blob);
+    el.audioPlayer.hidden = false;
+    el.audioPlayer.src = state.audioUrl;
+    el.downloadBtn.href = state.audioUrl;
+    el.downloadBtn.download = "cosyvoice-" + Date.now() + ".wav";
+    el.audioPlayer.play().catch(() => { /* 用户可手动播放 */ });
+    state.playing = true;
+    setLive("PLAYING", true);
+    el.audioPlayer.onended = () => {
+      state.playing = false;
+      setLive("READY", false);
+    };
+  }
+
+  async function submitRequest(tab) {
+    if (state.busy) return;
+    state.base = normalizeBase(el.baseInput.value);
+    el.baseInput.value = state.base;
+    storeBase(state.base);
+    stopPlayback();
+    hideResult();
+    el.errorStage.hidden = true;
+    let request;
+    try {
+      request = buildRequest(tab);
+    } catch (error) {
+      showError("参数不完整", error.message, "VALIDATION");
+      toast(error.message, "error");
+      return;
+    }
+
+    const started = performance.now();
+    const controller = new AbortController();
+    state.abort = controller;
+    setBusy(true);
+    el.emptyOutput.hidden = true;
+    el.audioStage.hidden = true;
+    el.errorStage.hidden = true;
+    setLive("WAITING", true);
+    el.resultTitle.textContent = "正在生成语音…";
+    el.resultSub.textContent = request.label + " · 已提交，等待首字节";
+    el.resultBadge.textContent = "REQUESTING";
+    showResponse({ request: request.requestDetail, response: null });
+
+    try {
+      const options = {
+        method: "POST",
+        body: request.body,
+        headers: request.headers,
+        signal: controller.signal,
+        cache: "no-store",
+      };
+      const response = await fetch(apiUrl(request.path), options);
+      const headersMs = performance.now() - started;
+      const sampleRate = Number(response.headers.get("X-Sample-Rate") || response.headers.get("x-sample-rate")) || state.health?.sample_rate || 24000;
+      const formatHeader = response.headers.get("X-Audio-Format") || response.headers.get("x-audio-format") || request.format;
+
+      if (!response.ok) {
+        const raw = await response.text();
+        const duration = performance.now() - started;
+        const detail = parseDetail(raw);
+        const statusText = "HTTP " + response.status + " " + response.statusText;
+        showError("接口返回错误", detail || "服务端没有返回错误详情", statusText);
+        showResponse({
+          request: request.requestDetail,
+          response: {
+            status: response.status,
+            statusText: response.statusText,
+            headers: Object.fromEntries(response.headers.entries()),
+            body: raw,
+          },
+        });
+        record({
+          method: "POST",
+          path: request.path,
+          status: response.status,
+          duration,
+          size: encoder.encode(raw).length,
+          ok: false,
+          note: detail.slice(0, 120),
+          detail: { status: response.status, body: raw },
+        });
+        toast("请求失败：HTTP " + response.status, "error", 6000);
+        setBusy(false);
+        return;
+      }
+
+      let result;
+      if (request.format === "pcm") {
+        result = await consumePcm(response, sampleRate, request.stream, started);
+        const durationSeconds = result.totalSamples / sampleRate;
+        finishSuccess({
+          request,
+          response,
+          result,
+          started,
+          headersMs,
+          sampleRate,
+          format: "PCM_S16LE",
+          durationSeconds,
+          currentAudioType: "pcm",
+        });
+        state.playing = true;
+        setLive("PLAYING", true);
+      } else {
+        result = await consumeWav(response, request.stream);
+        const totalDuration = performance.now() - started;
+        playWav(result.buffer);
+        finishSuccess({
+          request,
+          response,
+          result,
+          started,
+          headersMs,
+          sampleRate,
+          format: "WAV",
+          durationSeconds: null,
+          currentAudioType: "wav",
+          totalDuration,
+        });
+      }
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        showError("请求已取消", "已中断本次 HTTP 请求。", "ABORTED");
+        record({
+          method: "POST",
+          path: request.path,
+          status: "ABORT",
+          duration: performance.now() - started,
+          ok: false,
+          note: "用户取消",
+          detail: { aborted: true },
+        });
+        toast("已取消请求", "info");
+      } else {
+        const message = friendlyNetworkError(error);
+        showError("请求失败", message, "NETWORK");
+        showResponse({
+          request: request.requestDetail,
+          error: message,
+        });
+        record({
+          method: "POST",
+          path: request.path,
+          status: "ERR",
+          duration: performance.now() - started,
+          ok: false,
+          note: message.slice(0, 120),
+          detail: { error: message },
+        });
+        toast(message, "error", 6000);
+      }
+    } finally {
+      state.abort = null;
+      setBusy(false);
+    }
+  }
+
+  function finishSuccess({ request, response, result, started, headersMs, sampleRate, format, durationSeconds, totalDuration }) {
+    const duration = Number.isFinite(totalDuration) ? totalDuration : performance.now() - started;
+    const ttfb = result.firstByteAt === null ? headersMs : result.firstByteAt - started;
+    el.emptyOutput.hidden = true;
+    el.errorStage.hidden = true;
+    el.audioStage.hidden = false;
+    el.resultTitle.textContent = "合成完成";
+    el.resultSub.textContent = request.label + " · " + (response.headers.get("content-type") || format);
+    el.resultBadge.textContent = "HTTP " + response.status + " " + response.statusText;
+    el.resultBadge.hidden = false;
+    el.mTtfb.textContent = fmtMs(ttfb);
+    el.mTotal.textContent = fmtMs(duration);
+    el.mRate.textContent = (sampleRate / 1000).toFixed(1) + " kHz";
+    el.mFormat.textContent = format;
+    el.mSize.textContent = fmtBytes(result.totalBytes);
+
+    if (format === "WAV") {
+      el.mDuration.textContent = "读取中…";
+      el.audioPlayer.onloadedmetadata = () => {
+        el.mDuration.textContent = fmtDuration(el.audioPlayer.duration);
+      };
+      if (Number.isFinite(el.audioPlayer.duration) && el.audioPlayer.duration > 0) {
+        el.mDuration.textContent = fmtDuration(el.audioPlayer.duration);
+      }
+    } else {
+      el.mDuration.textContent = fmtDuration(durationSeconds);
+      el.audioPlayer.hidden = true;
+      el.downloadBtn.hidden = true;
+    }
+
+    if (format === "WAV") {
+      el.downloadBtn.hidden = false;
+    }
+
+    const detail = {
+      request: request.requestDetail,
+      response: {
+        status: response.status,
+        statusText: response.statusText,
+        contentType: response.headers.get("content-type"),
+        headers: Object.fromEntries(response.headers.entries()),
+        bytes: result.totalBytes,
+      },
+      metrics: {
+        ttfb_ms: Math.round(ttfb),
+        total_ms: Math.round(duration),
+        sample_rate: sampleRate,
+        format,
+        duration_s: Number.isFinite(durationSeconds) ? Number(durationSeconds.toFixed(3)) : undefined,
+      },
+    };
+    showResponse(detail);
+    record({
+      method: "POST",
+      path: request.path,
+      status: response.status,
+      duration,
+      size: result.totalBytes,
+      ok: true,
+      note: request.label + " · 首字节 " + fmtMs(ttfb),
+      detail,
+    });
+    toast("合成完成 · 首字节 " + fmtMs(ttfb), "success");
+  }
+
+  function selectedFile(file) {
+    if (!file) return;
+    const max = 30 * 1024 * 1024;
+    if (file.size > max) {
+      toast("文件超过 30 MB，请换一个更短的参考音频", "error");
+      clearFile();
+      return;
+    }
+    el.fileTitle.textContent = file.name;
+    el.fileMeta.textContent = fmtBytes(file.size) + " · " + (file.type || "未知格式") + " · 已就绪";
+    el.dropzone.classList.add("has-file");
+    el.clearFileBtn.hidden = false;
+    el.filePreview.src = URL.createObjectURL(file);
+    el.filePreview.hidden = false;
+    if (!el.promptText.value.trim()) el.promptText.value = SAMPLE_TEXT;
+  }
+
+  function clearFile() {
+    el.promptFile.value = "";
+    el.fileTitle.textContent = "拖入音频，或点击选择文件";
+    el.fileMeta.textContent = "WAV / MP3 / FLAC · 建议 16 kHz 以上、3–30 秒";
+    el.dropzone.classList.remove("has-file");
+    el.clearFileBtn.hidden = true;
+    el.filePreview.pause();
+    el.filePreview.removeAttribute("src");
+    el.filePreview.hidden = true;
+  }
+
+  async function loadSample() {
+    try {
+      const response = await fetch(apiUrl("/api/tester/sample.wav"));
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const blob = await response.blob();
+      const file = new File([blob], "zero_shot_prompt.wav", { type: "audio/wav" });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      el.promptFile.files = dt.files;
+      selectedFile(file);
+      el.promptText.value = SAMPLE_TEXT;
+      toast("示例参考音频已载入", "success");
+    } catch (error) {
+      toast("加载示例音频失败：" + error.message, "error");
+    }
+  }
+
+  function applyUploadMode() {
+    const mode = radioValue("uploadMode");
+    el.promptTextField.hidden = mode !== "zero_shot";
+    el.instructField.hidden = mode !== "instruct";
+    const hint = el.fileMeta;
+    if (mode === "cross_lingual") {
+      if (!el.promptFile.files.length) hint.textContent = "跨语种模式不需要逐字稿 · 建议 16 kHz 以上、3–30 秒";
+    } else if (mode === "instruct") {
+      if (!el.promptFile.files.length) hint.textContent = "指令模式需要风格指令 · 建议 16 kHz 以上、3–30 秒";
+    } else if (!el.promptFile.files.length) {
+      hint.textContent = "WAV / MP3 / FLAC · 建议 16 kHz 以上、3–30 秒";
+    }
+  }
+
+  function bindEvents() {
+    el.baseInput.addEventListener("change", () => {
+      state.base = normalizeBase(el.baseInput.value);
+      el.baseInput.value = state.base;
+      storeBase(state.base);
+    });
+    el.baseInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        el.checkBtn.click();
+      }
+    });
+    el.originBtn.addEventListener("click", () => {
+      state.base = defaultBase();
+      el.baseInput.value = state.base;
+      storeBase(state.base);
+      fetchHealth({ silent: true }).then(() => fetchVoices({ silent: true }));
+    });
+    el.checkBtn.addEventListener("click", async () => {
+      state.base = normalizeBase(el.baseInput.value);
+      el.baseInput.value = state.base;
+      storeBase(state.base);
+      if (state.busy) return;
+      setBusy(true);
+      try {
+        await fetchHealth();
+        if (state.online) await fetchVoices({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    });
+    el.refreshVoicesBtn.addEventListener("click", () => fetchVoices());
+
+    $$(".tab").forEach((btn) => btn.addEventListener("click", () => setTab(btn.dataset.tab)));
+
+    $("#ttsText").addEventListener("input", () => updateCount($("#ttsText"), $("#ttsCount")));
+    $("#uploadText").addEventListener("input", () => updateCount($("#uploadText"), $("#uploadCount")));
+    $("#openaiInput").addEventListener("input", () => updateCount($("#openaiInput"), $("#openaiCount")));
+    bindRange("ttsSpeed", "ttsSpeedOut");
+    bindRange("uploadSpeed", "uploadSpeedOut");
+    bindRange("openaiSpeed", "openaiSpeedOut");
+
+    ["savedPane", "uploadPane", "openaiPane"].forEach((id) => {
+      const form = $("#" + id);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        submitRequest(id.replace("Pane", ""));
+      });
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !state.busy) {
+        const active = $(".tab-pane.is-active");
+        if (active) {
+          event.preventDefault();
+          active.requestSubmit();
+        }
+      }
+    });
+
+    el.cancelBtn.addEventListener("click", () => {
+      if (state.abort) state.abort.abort();
+      stopPlayback();
+      setLive("IDLE", false);
+    });
+
+    el.stopBtn.addEventListener("click", () => {
+      stopPlayback();
+      toast("已停止播放", "info");
+    });
+
+    $("#clearLogBtn").addEventListener("click", () => {
+      state.logs = [];
+      renderLogs();
+    });
+
+    el.copyResponseBtn.addEventListener("click", () => copyText(el.responseBody.textContent));
+
+    $$("[data-copy-curl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        try { copyText(curlForTab(btn.dataset.copyCurl)); }
+        catch (error) { toast("生成 cURL 失败：" + error.message, "error"); }
+      });
+    });
+
+    el.promptFile.addEventListener("change", () => selectedFile(el.promptFile.files[0]));
+    el.clearFileBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      clearFile();
+    });
+    el.dropzone.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        el.promptFile.click();
+      }
+    });
+    el.dropzone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      el.dropzone.classList.add("is-dragging");
+    });
+    el.dropzone.addEventListener("dragleave", () => el.dropzone.classList.remove("is-dragging"));
+    el.dropzone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      el.dropzone.classList.remove("is-dragging");
+      const file = event.dataTransfer.files && event.dataTransfer.files[0];
+      if (!file) return;
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      el.promptFile.files = dt.files;
+      selectedFile(file);
+    });
+    el.sampleBtn.addEventListener("click", loadSample);
+
+    $$('input[name="uploadMode"]').forEach((input) => input.addEventListener("change", applyUploadMode));
+
+    el.audioPlayer.addEventListener("play", () => setLive("PLAYING", true));
+    el.audioPlayer.addEventListener("pause", () => {
+      if (!el.audioPlayer.ended) setLive("READY", false);
+    });
+  }
+
+  function init() {
+    initBase();
+    bindEvents();
+    updateCount($("#ttsText"), $("#ttsCount"));
+    updateCount($("#uploadText"), $("#uploadCount"));
+    updateCount($("#openaiInput"), $("#openaiCount"));
+    applyUploadMode();
+    renderLogs();
+    hideResult();
+
+    fetchHealth({ silent: true }).then(() => {
+      if (state.online) return fetchVoices({ silent: true });
+    });
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

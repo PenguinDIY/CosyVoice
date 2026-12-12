@@ -10,6 +10,8 @@
     POST /api/tts/upload      multipart，临时上传参考音频合成
     POST /v1/audio/speech     OpenAI 兼容格式
     GET  /api/docs            Swagger 交互文档
+    GET  /api/tester          浏览器 API 测试台（local/api_tester.html）
+    GET  /api/tester/sample.wav  测试台示例参考音频
 
 输出格式（stream=false / stream=true 都支持）：
     wav  完整 WAV（24kHz/mono/16bit），一次性返回
@@ -27,8 +29,12 @@ import threading
 import torch
 import torchaudio
 from fastapi import File, Form, HTTPException, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTER_HTML = os.path.join(HERE, "api_tester.html")
+SAMPLE_WAV = os.path.join(os.path.dirname(HERE), "asset", "zero_shot_prompt.wav")
 
 PROMPT_PREFIX = "You are a helpful assistant.<|endofprompt|>"
 
@@ -146,6 +152,11 @@ class SpeechRequest(BaseModel):
 def mount_api(app, cosyvoice, model_dir=""):
     sample_rate = cosyvoice.sample_rate
 
+    app.description = (app.description or "") + (
+        "\n\n**浏览器 API 测试台：** [打开 /api/tester](/api/tester)"
+        " · 支持健康检查、音色、上传参考音频、OpenAI 兼容与流式播放。"
+    )
+
     def voices():
         return cosyvoice.list_available_spks()
 
@@ -154,6 +165,25 @@ def mount_api(app, cosyvoice, model_dir=""):
         if fmt not in ("wav", "pcm"):
             raise HTTPException(status_code=400, detail="format 仅支持 wav 或 pcm")
         return fmt
+
+    @app.get("/api/tester", tags=["meta"], summary="浏览器 API 测试台")
+    def tester():
+        """打开单页测试台：可交互调用本服务所有 HTTP API，并实时播放流式 PCM。"""
+        if not os.path.isfile(TESTER_HTML):
+            raise HTTPException(status_code=500, detail="测试台页面不存在: %s" % TESTER_HTML)
+        return FileResponse(
+            TESTER_HTML,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/tester/sample.wav", include_in_schema=False)
+    def tester_sample():
+        if not os.path.isfile(SAMPLE_WAV):
+            raise HTTPException(status_code=404, detail="示例参考音频不存在: %s" % SAMPLE_WAV)
+        return FileResponse(SAMPLE_WAV, media_type="audio/wav",
+                            filename="zero_shot_prompt.wav",
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/health", tags=["meta"])
     def health():

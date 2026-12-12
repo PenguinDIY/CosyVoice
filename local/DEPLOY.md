@@ -496,6 +496,7 @@ instruct 只控制"怎么说"，**不控制"谁在说"**——音色永远来自
 | `http://127.0.0.1:50000/` | WebUI |
 | `http://127.0.0.1:50000/api/docs` | Swagger 交互文档 |
 | `http://127.0.0.1:50000/api/openapi.json` | OpenAPI 描述 |
+| `http://127.0.0.1:50000/api/tester` | 浏览器 API 测试台 |
 
 ### 7.1 端点
 
@@ -647,6 +648,19 @@ for i, out in enumerate(tts.inference_zero_shot("要合成的文本", PT, r"参�
 **Gradio 原生 API**（`/gradio_api/call/generate_audio`）：能用，但输出组件为流式，返回的是 HLS 播放列表（`playlist.m3u8`）而非 wav，需要二次拼接。除非要驱动网页本身，否则用 7.1 的接口。
 
 **官方 `runtime/python/fastapi/server.py`**：在 CosyVoice3 上不可用——它把上传音频先 `load_wav()` 成张量再传给 `inference_zero_shot`，而前端会再执行一次 `load_wav()`，抛 `TypeError: Invalid file: tensor(...)`；另外 `inference_sft` / `inference_instruct` 会命中 9.3 的类名断言。需要 HTTP 时请用 7.1。
+
+### 7.8 浏览器 API 测试台
+
+打开 <http://127.0.0.1:50000/api/tester> 即可在网页里验收全部接口，不需要另起进程，也不会再加载一份模型：
+
+- **健康检查 / 音色列表**：页面加载时自动请求 `/api/health`、`/api/voices`，顶部概览同步刷新；
+- **已保存音色合成**：选音色、改语速、切换 WAV/PCM 与流式后直接试听；
+- **临时参考音频**：拖入或选择参考音频，支持 zero_shot / cross_lingual / instruct 三种模式；可一键载入 `asset/zero_shot_prompt.wav` 示例；
+- **OpenAI 兼容**：调用 `/v1/audio/speech`，验证 SDK 请求格式；
+- **流式播放**：`PCM + stream` 走 Web Audio，边收边播；页面同时显示 TTFB、总耗时、音频时长、采样率和响应头；
+- **可观测性**：每次请求记录状态码/耗时/大小，点击日志行可回看响应的 JSON；各表单可一键复制等价 cURL。
+
+测试台由 `api_routes.py` 直接托管 `local/api_tester.html`，示例音频来自 `/api/tester/sample.wav`。若把页面单独部署到其他域名，需自行处理 CORS；同源访问无此问题。
 
 ## 8. 运维
 

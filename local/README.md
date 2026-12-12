@@ -26,7 +26,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File local\download-model.ps1
 local\start-webui.bat
 ```
 
-浏览器打开 <http://127.0.0.1:50000>，API 文档在 <http://127.0.0.1:50000/api/docs>（同一进程、同一模型实例）。
+浏览器打开 <http://127.0.0.1:50000>，API 文档在 <http://127.0.0.1:50000/api/docs>，网页测试台在 <http://127.0.0.1:50000/api/tester>（同一进程、同一模型实例）。
 
 完整步骤、性能基线、9 个已知问题与排查方法见 **[DEPLOY.md](DEPLOY.md)**。
 
@@ -42,7 +42,8 @@ local\start-webui.bat
 | `test-instruct.py` | 验证方言 / 情感 / 语速指令 |
 | `test-save-spk.py` | 验证音色保存与复用 |
 | `api_routes.py` | 对外 HTTP API（挂载到 WebUI 同一 FastAPI 应用） |
-| `test-api.py` | HTTP API 端到端测试（健康检查、五种接口、错误分支） |
+| `api_tester.html` | 浏览器 API 测试台（`/api/tester`），可直接试听/流式播放/cURL 复制 |
+| `test-api.py` | HTTP API 端到端测试（健康检查、各接口、测试台、错误分支） |
 | `test-stream.py` | 流式时延测量（TTFB vs 总耗时，校验 PCM/WAV 负载） |
 | `test-webui-http.py` | 直连 Gradio 原生 API 的测试（返回 HLS，仅调试用） |
 | `bench.py` | fp32 vs fp16 性能与显存对比 |
@@ -90,6 +91,9 @@ $env:COSYVOICE_PY = 'C:\Miniconda3\envs\cosyvoice\python.exe'
 | POST | `/api/tts` | 用已保存音色合成（支持流式） |
 | POST | `/api/tts/upload` | 临时上传参考音频合成 |
 | POST | `/v1/audio/speech` | OpenAI 兼容 |
+| GET | `/api/tester` | 浏览器 API 测试台 |
+
+不想手写 cURL 时，直接打开 <http://127.0.0.1:50000/api/tester>：可选已保存音色或拖入参考音频，切换 WAV/PCM、流式，页面会播放返回音频并记录每次请求的耗时与状态。测试台与 API 同源、同进程，不额外占显存。
 
 ```bash
 curl -X POST http://127.0.0.1:50000/api/tts \

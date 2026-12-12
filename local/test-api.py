@@ -5,7 +5,7 @@
     python test-api.py [--url http://127.0.0.1:50000] [--voice my_voice]
 
 覆盖 /api/health、/api/voices、/api/tts、/api/tts/upload、/v1/audio/speech
-以及一个错误用例。结果保存在 <BASE>/outputs/api_*.wav。
+以及 /api/tester 测试台与一个错误用例。结果保存在 <BASE>/outputs/api_*.wav。
 """
 import argparse
 import json
@@ -87,6 +87,16 @@ def main():
     if r.status_code != 404:
         raise SystemExit("期望 404，实际 %d" % r.status_code)
     print("  ", r.status_code, r.json().get("detail"))
+
+    print("[7] GET /api/tester")
+    r = requests.get(base + "/api/tester", timeout=30)
+    r.raise_for_status()
+    if "CosyVoice API 测试台" not in r.text or "/api/tts/upload" not in r.text:
+        raise SystemExit("测试台页面内容不完整")
+    print("  ", r.status_code, r.headers.get("content-type"), "%d bytes" % len(r.content))
+    r = requests.get(base + "/api/tester/sample.wav", timeout=30)
+    r.raise_for_status()
+    check_wav(r.content, "tester sample.wav")
 
     print("API OK")
 
