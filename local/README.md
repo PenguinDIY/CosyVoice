@@ -93,7 +93,7 @@ $env:COSYVOICE_PY = 'C:\Miniconda3\envs\cosyvoice\python.exe'
 | POST | `/v1/audio/speech` | OpenAI 兼容 |
 | GET | `/api/tester` | 浏览器 API 测试台 |
 
-不想手写 cURL 时，直接打开 <http://127.0.0.1:50000/api/tester>：可选已保存音色或拖入参考音频，切换 WAV/PCM、流式，页面会播放返回音频并记录每次请求的耗时与状态。测试台与 API 同源、同进程，不额外占显存。
+不想手写 cURL 时，直接打开 <http://127.0.0.1:50000/api/tester>：WebUI 首页右上角也有「API 测试台 →」入口。可选已保存音色或拖入参考音频，切换 WAV/PCM、流式，页面会播放返回音频并记录每次请求的耗时与状态。测试台与 API 同源、同进程，不额外占显存。
 
 ```bash
 curl -X POST http://127.0.0.1:50000/api/tts \
@@ -127,6 +127,7 @@ curl -N -X POST http://127.0.0.1:50000/api/tts \
 | 5 | 输入框标签改写、新增音色名称/保存/刷新控件 | 易用性 |
 | 6 | `--dtype fp16/fp32`：默认 fp16，权重转半精度（峰值显存 1.71 GB，RTF 0.78） | 性能 |
 | 7 | 固定 `torch → onnxruntime → gradio` 导入顺序 + `add_dll_directory` | 修 bug：否则 onnxruntime-gpu 导入崩溃 |
+| 8 | WebUI 首页右上角增加「API 测试台 →」入口 | 易用性：一键跳转 `/api/tester` |
 
 补丁可独立重放：
 
@@ -138,7 +139,7 @@ git apply local\patches\webui-cosyvoice3.patch
 
 | 层面 | 差异 |
 |---|---|
-| 代码 | 仅 `webui.py`（+75 / −13），`cosyvoice/` 未改 |
+| 代码 | 仅 `webui.py`（+133 / −20），`cosyvoice/` 未改 |
 | 依赖 | 42 → 32 项：torch 改 cu128、去掉 tensorrt/deepspeed/onnxruntime-gpu、whisper 单独装 |
 | 模型文件 | 19 → 13 个（9.08 → 5.05 GB） |
 | 环境 | 多要求 ffmpeg（含 ffprobe），用于流式播放 |

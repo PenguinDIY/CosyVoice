@@ -1,5 +1,5 @@
-﻿diff --git a/webui.py b/webui.py
-index 24b7951..892f31e 100644
+diff --git a/webui.py b/webui.py
+index 24b7951..589d532 100644
 --- a/webui.py
 +++ b/webui.py
 @@ -14,23 +14,40 @@
@@ -139,7 +139,7 @@ index 24b7951..892f31e 100644
      elif mode_checkbox_group == '3s极速复刻':
          logging.info('get zero_shot inference request')
          set_all_random_seed(seed)
-@@ -111,7 +179,7 @@ def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, pro
+@@ -111,23 +179,27 @@ def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, pro
      else:
          logging.info('get instruct inference request')
          set_all_random_seed(seed)
@@ -148,8 +148,20 @@ index 24b7951..892f31e 100644
              yield (cosyvoice.sample_rate, i['tts_speech'].numpy().flatten())
  
  
-@@ -123,11 +191,11 @@ def main():
-                     [CosyVoice-300M-SFT](https://www.modelscope.cn/models/iic/CosyVoice-300M-SFT)")
+ def main():
+     with gr.Blocks() as demo:
+-        gr.Markdown("### 代码库 [CosyVoice](https://github.com/FunAudioLLM/CosyVoice) \
+-                    预训练模型 [CosyVoice-300M](https://www.modelscope.cn/models/iic/CosyVoice-300M) \
+-                    [CosyVoice-300M-Instruct](https://www.modelscope.cn/models/iic/CosyVoice-300M-Instruct) \
+-                    [CosyVoice-300M-SFT](https://www.modelscope.cn/models/iic/CosyVoice-300M-SFT)")
++        with gr.Row():
++            with gr.Column(scale=1):
++                gr.Markdown("### 代码库 [CosyVoice](https://github.com/FunAudioLLM/CosyVoice) \
++                            预训练模型 [CosyVoice-300M](https://www.modelscope.cn/models/iic/CosyVoice-300M) \
++                            [CosyVoice-300M-Instruct](https://www.modelscope.cn/models/iic/CosyVoice-300M-Instruct) \
++                            [CosyVoice-300M-SFT](https://www.modelscope.cn/models/iic/CosyVoice-300M-SFT)")
++            with gr.Column(scale=0, min_width=168):
++                gr.Button("API 测试台 →", link="/api/tester", variant="primary", size="sm")
          gr.Markdown("#### 请输入需要合成的文本，选择推理模式，并按照提示步骤进行操作")
  
 -        tts_text = gr.Textbox(label="输入合成文本", lines=1, value="我是通义实验室语音团队全新推出的生成式语音大模型，提供舒适自然的语音合成能力。")
@@ -162,7 +174,7 @@ index 24b7951..892f31e 100644
              stream = gr.Radio(choices=stream_mode_list, label='是否流式推理', value=stream_mode_list[0][1])
              speed = gr.Number(value=1, label="速度调节(仅支持非流式推理)", minimum=0.5, maximum=2.0, step=0.1)
              with gr.Column(scale=0.25):
-@@ -137,21 +205,49 @@ def main():
+@@ -137,21 +209,49 @@ def main():
          with gr.Row():
              prompt_wav_upload = gr.Audio(sources='upload', type='filepath', label='选择prompt音频文件，注意采样率不低于16khz')
              prompt_wav_record = gr.Audio(sources='microphone', type='filepath', label='录制prompt音频文件')
@@ -215,7 +227,7 @@ index 24b7951..892f31e 100644
  
  
  if __name__ == '__main__':
-@@ -163,8 +259,21 @@ if __name__ == '__main__':
+@@ -163,8 +263,21 @@ if __name__ == '__main__':
                          type=str,
                          default='pretrained_models/CosyVoice2-0.5B',
                          help='local path or modelscope repo id')
