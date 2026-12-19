@@ -326,9 +326,12 @@ git -C <repo> apply local\webui-cosyvoice3.patch
 <repo>\local\start-webui.bat
 # 或指定端口
 <repo>\local\start-webui.bat 50001
+
+# 显存换出：空闲 300s 后释放、关闭游戏保护
+<repo>\local\start-webui.ps1 -OffloadIdle 300 -AvoidGaming 0
 ```
 
-浏览器访问 `http://127.0.0.1:50000`。首次启动约 40–60 秒（读取 5 GB 权重）。
+浏览器访问 `http://127.0.0.1:50000`。首次启动约 40–60 秒（读取 5 GB 权重）。默认空闲 60 秒后自动把模型换出显存，检测到全屏游戏时也会立即换出，详见 8.6。
 
 ---
 
@@ -507,6 +510,10 @@ instruct 只控制"怎么说"，**不控制"谁在说"**——音色永远来自
 | POST | `/api/tts` | 用已保存音色合成（最快路径），支持 `stream` / `format` |
 | POST | `/api/tts/upload` | 临时上传参考音频，支持 zero_shot / cross_lingual / instruct，支持流式 |
 | POST | `/v1/audio/speech` | OpenAI 兼容格式 |
+| POST | `/api/offload` | 立即把模型换出到内存、释放显存（默认等待进行中的请求结束；`?wait=false` 立即判断，忙则 409） |
+| POST | `/api/load` | 把模型加载回显存；游戏保护生效时返回 503，除非加 `?force=true` |
+
+`GET /api/health` 的 `offload` 字段包含换出状态、空闲时间、活动请求数、游戏保护状态和 PyTorch 已分配显存，可用于在面板上判断当前模型是在显卡还是内存里。
 
 所有合成接口直接返回 **24 kHz / 单声道 / 16-bit PCM** 的 WAV，`Content-Type: audio/wav`。
 
@@ -727,6 +734,37 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv -l 
 ```
 
 正常常驻约 3.3 GB。超过 7 GB 会开始 OOM，检查是否误开了 fp16 + vLLM（后者需 14 GB，本机禁用）。
+
+本分支默认启用显存换出后，空闲时（默认 60 秒）PyTorch 已分配显存会降到接近 0，整卡占用也会减少约 2.7 GB；详见下一节。
+
+### 8.6 显存换出与游戏保护
+
+`local/offload.py` 会把 `llm` / `flow` / `hift` 权重、前端 `spk2info` 里的张量，以及 speech tokenizer 的 onnxruntime CUDA 会话一起搬到 CPU；下一次合成请求到来时再自动搬回 GPU。
+
+| 行为 | 默认 | 自定义 |
+|---|---|---|
+| 空闲自动换出 | 60 秒 | `-OffloadIdle <秒>` 或 `COSYVOICE_OFFLOAD_IDLE`；`0` 关闭 |
+| 全屏游戏保护 | 开启 | `-AvoidGaming 0` 或 `COSYVOICE_AVOID_GAMING=0` 关闭 |
+| 手动换出 | `POST /api/offload` 或 WebUI「释放显存」按钮 | 进行中的请求结束前会等待，忙时返回 409 |
+| 手动加载 | 下一次合成自动加载，或 `POST /api/load` | 游戏保护生效时需 `?force=true` |
+
+实测（RTX 5060 8GB，fp16）：模型常驻时整卡约 3.7 GB，换出后约 1.0 GB（其中约 0.8 GB 是系统/桌面基线），PyTorch 已分配显存从 1650 MB 降到约 16 MB。换出后仍会保留约 200 MB 的 CUDA 上下文/碎片，这是进程级开销；如要彻底归零需停止服务。
+
+游戏保护检测的是 Windows 前台**全屏窗口**（覆盖整个显示器）且进程不在终端/浏览器/播放器/IDE 等排除列表中。窗口化或无边框窗口如果没有盖住整个显示器，不会触发；此时请用 WebUI 按钮或 API 手动换出。游戏结束后（前台不再是全屏游戏），下一次合成会自动加载，无需重启服务。
+
+自检：
+
+```powershell
+# 空闲 60s 后应看到 state=offloaded、loaded=false
+Invoke-RestMethod http://127.0.0.1:50000/api/health | Select-Object -ExpandProperty offload
+
+# 手动换出 / 加载
+Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/offload
+Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/load
+
+# 端到端自检（换出 -> TTS 自动回载 -> 手动加载/换出）
+<BASE>\tools\miniconda3\envs\cosyvoice\python.exe local\test-offload.py
+```
 
 ---
 

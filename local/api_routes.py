@@ -12,6 +12,8 @@
     GET  /api/docs            Swagger 交互文档
     GET  /api/tester          浏览器 API 测试台（local/api_tester.html）
     GET  /api/tester/sample.wav  测试台示例参考音频
+    POST /api/offload         立即把模型从显存换出到内存（释放显存）
+    POST /api/load            把模型重新加载到显存（游戏保护生效时可 force）
 
 输出格式（stream=false / stream=true 都支持）：
     wav  完整 WAV（24kHz/mono/16bit），一次性返回
@@ -31,6 +33,8 @@ import torchaudio
 from fastapi import File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
+
+from offload import ModelBusyError, ModelPausedError, OffloadError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTER_HTML = os.path.join(HERE, "api_tester.html")
@@ -149,8 +153,17 @@ class SpeechRequest(BaseModel):
     stream: bool = False
 
 
-def mount_api(app, cosyvoice, model_dir=""):
+def mount_api(app, cosyvoice, model_dir="", offloader=None):
     sample_rate = cosyvoice.sample_rate
+
+    def _infer(fn, *args, **kwargs):
+        """调用推理入口；游戏保护/加载失败转成明确的 HTTP 错误。"""
+        try:
+            return fn(*args, **kwargs)
+        except ModelPausedError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except (ModelBusyError, OffloadError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     app.description = (app.description or "") + (
         "\n\n**浏览器 API 测试台：** [打开 /api/tester](/api/tester)"
@@ -187,16 +200,43 @@ def mount_api(app, cosyvoice, model_dir=""):
 
     @app.get("/api/health", tags=["meta"])
     def health():
+        offload = offloader.status() if offloader is not None else None
+        loaded = bool(offload["loaded"]) if offload is not None else bool(torch.cuda.is_available())
         return {
             "status": "ok",
             "model_dir": model_dir,
             "sample_rate": sample_rate,
             "voices": voices(),
-            "device": "cuda" if torch.cuda.is_available() else "cpu",
+            "device": "cuda" if (torch.cuda.is_available() and loaded) else "cpu",
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
             "streaming": True,
             "formats": ["wav", "pcm"],
+            "offload": offload,
         }
+
+    @app.post("/api/offload", tags=["offload"], summary="立即释放显存（模型搬到内存）")
+    def offload_now(wait: bool = True, timeout: float = 30.0):
+        if offloader is None:
+            raise HTTPException(status_code=501, detail="该实例未启用显存换出管理")
+        try:
+            changed = offloader.offload(wait=wait, timeout=timeout)
+        except ModelBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except OffloadError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {"ok": True, "changed": bool(changed), "offload": offloader.status()}
+
+    @app.post("/api/load", tags=["offload"], summary="把模型加载回显存")
+    def load_now(force: bool = False):
+        if offloader is None:
+            raise HTTPException(status_code=501, detail="该实例未启用显存换出管理")
+        try:
+            changed = offloader.load(force=force)
+        except ModelPausedError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except OffloadError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {"ok": True, "changed": bool(changed), "offload": offloader.status()}
 
     @app.get("/api/voices", tags=["meta"])
     def list_voices():
@@ -221,8 +261,8 @@ def mount_api(app, cosyvoice, model_dir=""):
             )
         if spk not in voices():
             raise HTTPException(status_code=404, detail="音色不存在: %s（可选: %s）" % (spk, ", ".join(voices()) or "无"))
-        gen = cosyvoice.inference_zero_shot(
-            text, "", "", zero_shot_spk_id=spk, stream=bool(req.stream), speed=float(req.speed))
+        gen = _infer(cosyvoice.inference_zero_shot,
+                     text, "", "", zero_shot_spk_id=spk, stream=bool(req.stream), speed=float(req.speed))
         return _respond(gen, sample_rate, fmt, bool(req.stream))
 
     @app.post(
@@ -256,17 +296,17 @@ def mount_api(app, cosyvoice, model_dir=""):
 
         try:
             if mode == "cross_lingual":
-                gen = cosyvoice.inference_cross_lingual(text, path, stream=bool(stream), speed=float(speed))
+                gen = _infer(cosyvoice.inference_cross_lingual, text, path, stream=bool(stream), speed=float(speed))
             elif mode == "instruct":
                 instruction = _ensure_prefix(instruct, "instruct")
                 if "<|endofprompt|>" not in instruction:
                     raise HTTPException(status_code=400, detail="instruct 模式需要 instruct 文本")
-                gen = cosyvoice.inference_instruct2(text, instruction, path, stream=bool(stream), speed=float(speed))
+                gen = _infer(cosyvoice.inference_instruct2, text, instruction, path, stream=bool(stream), speed=float(speed))
             else:
                 pt = _ensure_prefix(prompt_text, "prompt")
                 if not pt:
                     raise HTTPException(status_code=400, detail="zero_shot 模式需要 prompt_text（参考音频逐字稿）")
-                gen = cosyvoice.inference_zero_shot(text, pt, path, stream=bool(stream), speed=float(speed))
+                gen = _infer(cosyvoice.inference_zero_shot, text, pt, path, stream=bool(stream), speed=float(speed))
         except Exception:
             try:
                 os.unlink(path)
@@ -315,8 +355,8 @@ def mount_api(app, cosyvoice, model_dir=""):
             name = avail[0]
         if name not in avail:
             raise HTTPException(status_code=404, detail="音色不存在: %s（可选: %s）" % (name, ", ".join(avail)))
-        gen = cosyvoice.inference_zero_shot(
-            text, "", "", zero_shot_spk_id=name, stream=bool(req.stream), speed=float(req.speed))
+        gen = _infer(cosyvoice.inference_zero_shot,
+                     text, "", "", zero_shot_spk_id=name, stream=bool(req.stream), speed=float(req.speed))
         return _respond(gen, sample_rate, fmt, bool(req.stream))
 
     return app

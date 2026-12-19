@@ -4,8 +4,8 @@
 
 上游代码保持原样，本分支的全部改动集中在两处：
 
-1. **`webui.py`**（仓库根目录）— 5 类修复与增强，详见 [`patches/webui-cosyvoice3.patch`](patches/webui-cosyvoice3.patch)；
-2. **`local/`**（本目录）— 依赖清单、下载与启动脚本、验证脚本、部署文档。
+1. **`webui.py`**（仓库根目录）— 修复与增强（含显存换出接入），详见 [`patches/webui-cosyvoice3.patch`](patches/webui-cosyvoice3.patch)；
+2. **`local/`**（本目录）— 依赖清单、下载与启动脚本、验证脚本、部署文档，以及显存换出管理 `offload.py`。
 
 推理内核（`cosyvoice/` 包）**未做任何修改**。
 
@@ -44,13 +44,43 @@ local\start-webui.bat
 | `api_routes.py` | 对外 HTTP API（挂载到 WebUI 同一 FastAPI 应用） |
 | `api_tester.html` | 浏览器 API 测试台（`/api/tester`），可直接试听/流式播放/cURL 复制 |
 | `test-api.py` | HTTP API 端到端测试（健康检查、各接口、测试台、错误分支） |
+| `test-offload.py` | 显存换出端到端测试（换出、TTS 自动回载、手动加载/换出） |
 | `test-stream.py` | 流式时延测量（TTFB vs 总耗时，校验 PCM/WAV 负载） |
 | `test-webui-http.py` | 直连 Gradio 原生 API 的测试（返回 HLS，仅调试用） |
 | `bench.py` | fp32 vs fp16 性能与显存对比 |
 | `bench-stream.py` | 流式分块节奏基准（判断播放会不会断流） |
 | `_env.py` | 共享路径解析（`COSYVOICE_ROOT` / `COSYVOICE_MODEL` 可覆盖） |
 | `half.py` | 把 llm/flow/hift 权重转 fp16（真省显存，非 autocast） |
+| `offload.py` | 显存/内存换出管理：空闲自动换出、全屏游戏保护、手动换出/加载 |
 | `patches/webui-cosyvoice3.patch` | `webui.py` 全部改动的补丁留档 |
+
+## 显存换出（打游戏时释放显卡）
+
+默认启动后模型常驻显存约 1.7 GB（fp16）。为了打游戏时不占显卡，本分支新增了两层自动保护：
+
+- **空闲换出**：默认空闲 `60s` 后，把 `llm` / `flow` / `hift`、前端 `spk2info` 张量以及 speech tokenizer 的 onnxruntime CUDA 会话一起搬到内存并释放显存；下一次合成请求会自动搬回。WebUI 顶部有「释放显存 / 加载到显存 / 刷新显存状态」按钮，状态也会在 `/api/health` 的 `offload` 字段中返回。
+- **游戏保护**：Windows 下检测到前台全屏窗口（排除终端/浏览器/播放器等常见非游戏程序）时立即换出，并在游戏退出前拒绝加载，避免合成请求重新抢占显卡。普通最大化窗口、窗口化游戏不会触发。
+
+```powershell
+# 空闲 300s 才换出，关闭游戏保护
+local\start-webui.ps1 -OffloadIdle 300 -AvoidGaming 0
+
+# 启动时立即释放显存（关闭空闲自动换出，只保留手动/游戏保护）
+local\start-webui.ps1 -OffloadIdle 0
+```
+
+对应的环境变量是 `COSYVOICE_OFFLOAD_IDLE`（默认 `60`，`0` 关闭空闲换出）和 `COSYVOICE_AVOID_GAMING`（默认 `1`）。也可以手动调用 API：
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/offload   # 立即释放显存
+Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/load      # 立即搬回显存
+```
+
+注意：
+
+- 换出后权重仍在内存中，重新加载只是 H2D 拷贝，不需要读盘，但**下一次合成会多出一次加载时间**；
+- 释放后 PyTorch 仍会保留约 200 MB 的 CUDA 上下文/显存碎片，这是进程级开销，无法在不重启进程的情况下完全清零；
+- 游戏保护只在 Windows 且检测到**独占/无边框全屏**时生效；若游戏是普通窗口模式，请用 WebUI 按钮或 `POST /api/offload` 手动释放。用 `-AvoidGaming 0` 可完全关闭该保护（显存换出仍可用）。
 
 ## 目录布局假设
 
@@ -72,6 +102,8 @@ local\start-webui.bat
 | `COSYVOICE_MODEL` | 模型目录 | `<BASE>\models\Fun-CosyVoice3-0.5B` |
 | `COSYVOICE_ROOT` | 部署根目录 | 仓库的上一级 |
 | `COSYVOICE_FFMPEG` | ffmpeg bin 目录 | `<BASE>\tools\ffmpeg\bin` |
+| `COSYVOICE_OFFLOAD_IDLE` | 空闲多少秒后换出显存；`0` 关闭空闲换出 | `60` |
+| `COSYVOICE_AVOID_GAMING` | 全屏游戏保护开关（`1` 开 / `0` 关） | `1` |
 
 若把仓库单独放在别处（如 `D:\src\CosyVoice`），显式指定即可：
 
@@ -92,6 +124,8 @@ $env:COSYVOICE_PY = 'C:\Miniconda3\envs\cosyvoice\python.exe'
 | POST | `/api/tts/upload` | 临时上传参考音频合成 |
 | POST | `/v1/audio/speech` | OpenAI 兼容 |
 | GET | `/api/tester` | 浏览器 API 测试台 |
+| POST | `/api/offload` | 立即把模型从显存换出到内存（默认等待进行中的合成结束） |
+| POST | `/api/load` | 把模型加载回显存；游戏保护生效时可加 `?force=true` |
 
 不想手写 cURL 时，直接打开 <http://127.0.0.1:50000/api/tester>：WebUI 首页右上角也有「API 测试台 →」入口。可选已保存音色或拖入参考音频，切换 WAV/PCM、流式，页面会播放返回音频并记录每次请求的耗时与状态。测试台与 API 同源、同进程，不额外占显存。
 
@@ -114,7 +148,7 @@ curl -N -X POST http://127.0.0.1:50000/api/tts \
 
 实测 53 字中文：非流式首字节 8.66 s，流式 **1.62 s**（总耗时不变）。
 
-自检：`python local\test-api.py`（固定接口）、`python local\test-stream.py`（流式时延）
+自检：`python local\test-api.py`（固定接口）、`python local\test-stream.py`（流式时延）、`python local\test-offload.py`（显存换出）
 
 ## webui.py 改了什么
 
@@ -128,6 +162,7 @@ curl -N -X POST http://127.0.0.1:50000/api/tts \
 | 6 | `--dtype fp16/fp32`：默认 fp16，权重转半精度（峰值显存 1.71 GB，RTF 0.78） | 性能 |
 | 7 | 固定 `torch → onnxruntime → gradio` 导入顺序 + `add_dll_directory` | 修 bug：否则 onnxruntime-gpu 导入崩溃 |
 | 8 | WebUI 首页右上角增加「API 测试台 →」入口 | 易用性：一键跳转 `/api/tester` |
+| 9 | 接入 `offload.py`：空闲自动换出、全屏游戏保护、手动换出/加载按钮与 API；新增 `--offload-idle` / `--avoid-gaming` | 新功能：打游戏时释放显存 |
 
 补丁可独立重放：
 
@@ -139,7 +174,7 @@ git apply local\patches\webui-cosyvoice3.patch
 
 | 层面 | 差异 |
 |---|---|
-| 代码 | 仅 `webui.py`（+133 / −20），`cosyvoice/` 未改 |
+| 代码 | `webui.py` + `local/offload.py`（含新 API 与 WebUI 控件），`cosyvoice/` 未改 |
 | 依赖 | 42 → 32 项：torch 改 cu128、去掉 tensorrt/deepspeed/onnxruntime-gpu、whisper 单独装 |
 | 模型文件 | 19 → 13 个（9.08 → 5.05 GB） |
 | 环境 | 多要求 ffmpeg（含 ffprobe），用于流式播放 |
@@ -152,3 +187,4 @@ git apply local\patches\webui-cosyvoice3.patch
 - **文本前端可能缺失**：`wetext` 的中文 FST 资源需从 ModelScope 拉取，被限流时数字/英文不会规整。缓解办法见 `DEPLOY.md` 9.1。
 - **流式会卡顿**：本机 RTF ≈ 0.93，余量小。短文本建议关掉流式，长文本建议句子级流水线（见 9.2）。
 - **无内置预置音色**：必须先复刻并保存一个音色，才会出现在「预训练音色」列表里。
+- **显存换出后的首次请求会变慢**：模型要重新搬回显卡；游戏保护只识别全屏游戏，窗口化游戏需手动换出。释放后仍保留约 200 MB CUDA 上下文。

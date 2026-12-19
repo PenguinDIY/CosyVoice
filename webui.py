@@ -42,6 +42,10 @@ sys.path.append('{}/local'.format(ROOT_DIR))
 from cosyvoice.cli.cosyvoice import AutoModel
 from cosyvoice.utils.file_utils import logging
 from cosyvoice.utils.common import set_all_random_seed
+from offload import ModelPausedError, OffloadError, install_offload
+
+# 显存换出管理器（AutoModel 创建后安装）
+offloader = None
 
 inference_mode_list = ['预训练音色', '3s极速复刻', '跨语种复刻', '自然语言控制']
 instruct_dict = {'预训练音色': '1. 选择音色（复刻后点「保存当前音色」就会出现在列表里）\n2. 点击生成音频按钮',
@@ -50,6 +54,20 @@ instruct_dict = {'预训练音色': '1. 选择音色（复刻后点「保存当�
                  '自然语言控制': '1. 选择/录制prompt音频（决定音色）\n2. 输入instruct文本，如「请用广东话表达。」\n3. 点击生成音频按钮'}
 stream_mode_list = [('否', False), ('是', True)]
 max_val = 0.8
+
+
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return int(default)
 
 
 def generate_seed():
@@ -86,7 +104,10 @@ def save_speaker(spk_name, prompt_text, prompt_wav_upload, prompt_wav_record):
     if '<|endofprompt|>' not in text:
         text = 'You are a helpful assistant.<|endofprompt|>' + text
     overwrite = name in cosyvoice.frontend.spk2info
-    cosyvoice.add_zero_shot_spk(text, prompt_wav, name)
+    try:
+        cosyvoice.add_zero_shot_spk(text, prompt_wav, name)
+    except (ModelPausedError, OffloadError) as exc:
+        return gr.update(), '**保存失败：%s**' % exc
     cosyvoice.save_spkinfo()
     verb = '已更新音色' if overwrite else '已保存音色'
     return (gr.update(choices=cosyvoice.list_available_spks(), value=name),
@@ -101,8 +122,47 @@ def refresh_spk_choices():
     return gr.update(choices=spks, value=spks[0])
 
 
+def _offload_status_text():
+    if offloader is None:
+        return '**显存换出未启用**'
+    return offloader.status_text()
+
+
+def offload_to_ram():
+    if offloader is None:
+        return '**显存换出未启用**'
+    try:
+        offloader.offload(wait=True, timeout=30.0)
+        gr.Info('已换出到内存，显存已释放')
+    except OffloadError as exc:
+        gr.Warning(str(exc))
+    return _offload_status_text()
+
+
+def load_to_gpu():
+    if offloader is None:
+        return '**显存换出未启用**'
+    try:
+        changed = offloader.load()
+        gr.Info('模型已加载到显存' if changed else '模型已在显存中')
+    except OffloadError as exc:
+        gr.Warning(str(exc))
+    return _offload_status_text()
+
+
+def refresh_offload_status():
+    return _offload_status_text()
+
+
 def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, prompt_wav_upload, prompt_wav_record, instruct_text,
                    seed, stream, speed):
+    if offloader is not None:
+        try:
+            offloader.prepare()
+        except OffloadError as exc:
+            gr.Warning(str(exc))
+            yield (cosyvoice.sample_rate, default_data)
+            return
     if prompt_wav_upload is not None:
         prompt_wav = prompt_wav_upload
     elif prompt_wav_record is not None:
@@ -194,6 +254,11 @@ def main():
             with gr.Column(scale=0, min_width=168):
                 gr.Button("API 测试台 →", link="/api/tester", variant="primary", size="sm")
         gr.Markdown("#### 请输入需要合成的文本，选择推理模式，并按照提示步骤进行操作")
+        with gr.Row():
+            offload_button = gr.Button("释放显存（游戏前）", size="sm")
+            load_button = gr.Button("加载到显存", size="sm")
+            refresh_offload_button = gr.Button("刷新显存状态", size="sm")
+        offload_status = gr.Markdown(value=_offload_status_text())
 
         tts_text = gr.Textbox(label="输入合成文本（你想让它念的新内容）", lines=1, value="我是通义实验室语音团队全新推出的生成式语音大模型，提供舒适自然的语音合成能力。")
         with gr.Row():
@@ -228,6 +293,10 @@ def main():
                           outputs=[sft_dropdown, save_status])
         refresh_button.click(refresh_spk_choices, inputs=[], outputs=[sft_dropdown])
         demo.load(refresh_spk_choices, inputs=[], outputs=[sft_dropdown])
+        offload_button.click(offload_to_ram, inputs=[], outputs=[offload_status])
+        load_button.click(load_to_gpu, inputs=[], outputs=[offload_status])
+        refresh_offload_button.click(refresh_offload_status, inputs=[], outputs=[offload_status])
+        demo.load(refresh_offload_status, inputs=[], outputs=[offload_status])
         generate_button.click(generate_audio,
                               inputs=[tts_text, mode_checkbox_group, sft_dropdown, prompt_text, prompt_wav_upload, prompt_wav_record, instruct_text,
                                       seed, stream, speed],
@@ -247,7 +316,7 @@ def main():
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
-    mount_api(app, cosyvoice, model_dir=args.model_dir)
+    mount_api(app, cosyvoice, model_dir=args.model_dir, offloader=offloader)
     gr.mount_gradio_app(app, demo, path="/")
 
     logging.info('API docs: http://127.0.0.1:{}/api/docs'.format(args.port))
@@ -268,7 +337,20 @@ if __name__ == '__main__':
                         default='fp16',
                         choices=['fp16', 'fp32'],
                         help='fp16 = 权重转半精度（省显存，需配合 autocast）；fp32 = 原始精度')
+    parser.add_argument('--offload-idle',
+                        type=float,
+                        default=None,
+                        help='空闲多少秒后把模型换出到内存；0 关闭空闲换出，默认 60（或环境变量 COSYVOICE_OFFLOAD_IDLE）')
+    parser.add_argument('--avoid-gaming',
+                        type=int,
+                        default=None,
+                        choices=[0, 1],
+                        help='检测到全屏游戏时换出并暂停加载，默认 1（或环境变量 COSYVOICE_AVOID_GAMING=0/1）')
     args = parser.parse_args()
+    if args.offload_idle is None:
+        args.offload_idle = _env_float('COSYVOICE_OFFLOAD_IDLE', 60.0)
+    if args.avoid_gaming is None:
+        args.avoid_gaming = _env_int('COSYVOICE_AVOID_GAMING', 1)
     # fp16 必须同时开启 autocast，否则 fp32 特征与 fp16 权重 matmul 会 dtype 不匹配
     cosyvoice = AutoModel(model_dir=args.model_dir, fp16=(args.dtype == 'fp16'))
     if args.dtype == 'fp16':
@@ -278,6 +360,11 @@ if __name__ == '__main__':
             logging.info('半精度权重已启用: %s（峰值显存约减半）', done)
         except Exception as exc:                                  # noqa: BLE001
             logging.warning('半精度转换失败，回退 fp32 权重: %s', exc)
+
+    offloader = install_offload(cosyvoice, idle_seconds=args.offload_idle,
+                                avoid_gaming=bool(args.avoid_gaming))
+    logging.info('显存换出已启用: 空闲 %.0fs 后释放，游戏保护=%s', args.offload_idle,
+                 '开' if args.avoid_gaming else '关')
 
     sft_spk = cosyvoice.list_available_spks()
     if len(sft_spk) == 0:
