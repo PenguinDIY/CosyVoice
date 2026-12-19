@@ -9,6 +9,7 @@
         <BASE>\
         ├─ CosyVoice\          <- 本仓库（local\ 的上一级）
         ├─ models\Fun-CosyVoice3-0.5B\
+        ├─ models\wetext\      <- 文本前端资源（可选；缺失时回退 ModelScope 在线加载）
         └─ tools\
            ├─ miniconda3\envs\cosyvoice\python.exe
            └─ ffmpeg\bin\
@@ -23,7 +24,7 @@
     fp16（默认，权重转半精度，显存约减半）或 fp32（原始精度）。
 
 .PARAMETER OffloadIdle
-    空闲多少秒后把模型从显存换出到内存，默认 60；设为 0 关闭空闲自动换出。
+    空闲多少秒后把模型从显存换出到内存。默认 0（不自动换出）；设为正数即启用。
     换出后下一次合成会自动加载，游戏结束后也会自动恢复。
 
 .PARAMETER AvoidGaming
@@ -40,7 +41,7 @@ param(
     [string]$ModelDir = '',
     [ValidateSet('fp16', 'fp32')]
     [string]$Dtype = 'fp16',
-    [double]$OffloadIdle = 60,
+    [double]$OffloadIdle = 0,
     [ValidateSet(0, 1)]
     [int]$AvoidGaming = 1
 )
@@ -87,6 +88,20 @@ if ($FFmpegBin -and (Test-Path $FFmpegBin)) {
     Write-Host 'warn: 未找到 ffmpeg（流式播放会失败，非流式不受影响）' -ForegroundColor Yellow
 }
 
+# ---- wetext 文本前端资源（本地目录，避免每次启动访问 ModelScope）----
+$WetextDir = $env:COSYVOICE_WETEXT_DIR
+if (-not $WetextDir) { $WetextDir = Join-Path $Base 'models\wetext' }
+$WetextReady = (Test-Path (Join-Path $WetextDir 'zh\tn\tagger.fst')) -and
+               (Test-Path (Join-Path $WetextDir 'zh\tn\verbalizer.fst')) -and
+               (Test-Path (Join-Path $WetextDir 'en\tn\tagger.fst')) -and
+               (Test-Path (Join-Path $WetextDir 'en\tn\verbalizer.fst'))
+if ($WetextReady) {
+    $env:COSYVOICE_WETEXT_DIR = $WetextDir
+} else {
+    Write-Host "warn: 本地 wetext 资源不完整（$WetextDir），将回退到 ModelScope 在线加载；可运行 local\download-model.ps1 补齐" -ForegroundColor Yellow
+    $WetextDir = $null
+}
+
 $env:PYTHONIOENCODING         = 'utf-8'
 $env:PYTHONUTF8               = '1'
 $env:GRADIO_ANALYTICS_ENABLED = 'False'
@@ -94,9 +109,10 @@ $env:GRADIO_ANALYTICS_ENABLED = 'False'
 Write-Host "python : $Py"
 Write-Host "repo   : $RepoRoot"
 Write-Host "model  : $ModelDir"
+Write-Host "wetext : $(if ($WetextReady) { $WetextDir } else { '(未找到，回退在线加载)' })"
 Write-Host "ffmpeg : $(if ($FFmpegBin) { $FFmpegBin } else { '(未找到)' })"
 Write-Host "dtype  : $Dtype"
-Write-Host "offload: 空闲 ${OffloadIdle}s 后换出；游戏保护=$(if ($AvoidGaming -eq 1) { '开启' } else { '关闭' })"
+Write-Host "offload: $(if ($OffloadIdle -gt 0) { "空闲 ${OffloadIdle}s 后换出" } else { '空闲自动换出已关闭' })；游戏保护=$(if ($AvoidGaming -eq 1) { '开启' } else { '关闭' })"
 Write-Host "url    : http://127.0.0.1:$Port"
 Write-Host "stop   : Ctrl+C"
 Write-Host ''

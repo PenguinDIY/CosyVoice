@@ -112,7 +112,7 @@ Fun-CosyVoice3 是 0.5B 参数的生成式 TTS，基于 LLM + Flow Matching + �
 <BASE>\                        部署根目录（任意位置）
 ├─ CosyVoice\                 本仓库（git clone 得到，含 local/）
 │  ├─ webui.py                已打补丁
-│  ├─ cosyvoice\              推理内核，未改动
+│  ├─ cosyvoice\              推理内核（仅 frontend.py 增加本地 wetext 资源解析）
 │  ├─ third_party\Matcha-TTS\
 │  └─ local\                  本分支的部署资产
 │     ├─ DEPLOY.md            本文档
@@ -122,10 +122,12 @@ Fun-CosyVoice3 是 0.5B 参数的生成式 TTS，基于 LLM + Flow Matching + �
 │     ├─ test-*.py  bench*.py
 │     ├─ _env.py
 │     └─ patches\webui-cosyvoice3.patch
+│           patches\frontend-wetext-local.patch
 ├─ models\Fun-CosyVoice3-0.5B\   权重 5.05 GB
 │  ├─ llm.pt  flow.pt  hift.pt
 │  ├─ speech_tokenizer_v3.onnx  campplus.onnx
 │  ├─ CosyVoice-BlankEN\
+├─ models\wetext\              文本前端 FST 资源（本地加载，运行期不联网）
 │  ├─ cosyvoice3.yaml  configuration.json
 │  └─ spk2info.pt            保存的自定义音色
 ├─ outputs\                   生成的 wav
@@ -277,9 +279,9 @@ $idx = '-i','https://pypi.tuna.tsinghua.edu.cn/simple/','--trusted-host','pypi.t
 装完必须保证 **torch → onnxruntime → gradio** 的导入顺序，否则 import 会报
 `ImportError: DLL load failed ... 初始化例程失败`（原因见 9.11）。本分支的 `webui.py` 已固定该顺序。
 
-### 4.5 下载模型权重
+### 4.5 下载模型权重与 wetext 资源
 
-完整仓库 9.3 GB，推理只需 5.05 GB。`local\download-model.ps1` 会跳过 `llm.rl.pt`（1.9 GB，RL 版）、`speech_tokenizer_v3.batch.onnx`（0.9 GB）、`flow.decoder.estimator.fp32.onnx`（1.3 GB，TensorRT 用）。
+完整仓库 9.3 GB，推理只需 5.05 GB。`local\download-model.ps1` 会跳过 `llm.rl.pt`（1.9 GB，RL 版）、`speech_tokenizer_v3.batch.onnx`（0.9 GB）、`flow.decoder.estimator.fp32.onnx`（1.3 GB，TensorRT 用）。同一脚本还会把 wetext 中英文 FST 资源下载到 `<BASE>\models\wetext\`，这样启动时不再访问 ModelScope。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File <BASE>\local\download-model.ps1
@@ -310,15 +312,16 @@ tar.exe -xf ffmpeg.zip -C .
 
 > **不要用 `curl -C -` 续传中断过的 zip**：会产生长度正确但内容损坏的包，`tar` 报 `Damaged Zip archive`。中断就删掉重下。
 
-### 4.7 应用 WebUI 补丁
+### 4.7 应用 WebUI 与 frontend 补丁
 
 官方 `webui.py` 在 Fun-CosyVoice3 上有 4 处不可用，本部署已修复。重新部署时应用补丁：
 
 ```powershell
-git -C <repo> apply local\webui-cosyvoice3.patch
+git -C <repo> apply local\patches\webui-cosyvoice3.patch
+git -C <repo> apply local\patches\frontend-wetext-local.patch
 ```
 
-补丁内容见第 10 章。**不应用补丁的后果**：自然语言控制模式必然报错、无法保存音色、流式播放报错。
+`webui-cosyvoice3.patch` 内容见第 10 章；`frontend-wetext-local.patch` 只让 wetext 优先使用本地资源，缺失时保持上游行为。**不应用补丁的后果**：自然语言控制模式必然报错、无法保存音色、流式播放报错。
 
 ### 4.8 启动
 
@@ -327,11 +330,21 @@ git -C <repo> apply local\webui-cosyvoice3.patch
 # 或指定端口
 <repo>\local\start-webui.bat 50001
 
-# 显存换出：空闲 300s 后释放、关闭游戏保护
+# 显存换出：可选开启，例如空闲 300s 后释放、关闭游戏保护
 <repo>\local\start-webui.ps1 -OffloadIdle 300 -AvoidGaming 0
 ```
 
-浏览器访问 `http://127.0.0.1:50000`。首次启动约 40–60 秒（读取 5 GB 权重）。默认空闲 60 秒后自动把模型换出显存，检测到全屏游戏时也会立即换出，详见 8.6。
+浏览器访问 `http://127.0.0.1:50000`。首次启动约 20–60 秒（导入 PyTorch/加载权重，取决于磁盘与杀毒扫描；文本前端资源已改为本地加载）。空闲自动换出默认关闭（`-OffloadIdle 0`）；需要时把 `-OffloadIdle` 设为正数，检测到全屏游戏时仍会立即换出，详见 8.6。
+
+### 4.9 添加 Windows Defender 排除（可选，推荐）
+
+首次启动的耗时大头之一是杀毒软件扫描 Python 依赖和模型文件。可以用脚本把关键目录加入 Defender 排除：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File <repo>\local\add-defender-exclusions.ps1
+```
+
+脚本会请求管理员权限（UAC），添加 conda 环境、Fun-CosyVoice3 模型目录、torch 目录与 `models\wetext` 四个排除路径。
 
 ---
 
@@ -714,8 +727,9 @@ Select-String -Path "$ROOT\webui.err.log" -Pattern 'Traceback|get .* inference r
 | 内容 | 是否可重建 | 迁移建议 |
 |---|---|---|
 | `models\` | 可重下（5 GB） | **必带**，省一次下载 |
+| `models\wetext\` | 可重下（约 13 MB） | 可带，或运行 `download-model.ps1` 重新下载 |
 | `models\...\spk2info.pt` | 不可重建 | **必带**，自定义音色唯一副本 |
-| `CosyVoice\` + 补丁 | 可从 Git 重建 | 必带 `webui-cosyvoice3.patch` |
+| `CosyVoice\` + 补丁 | 可从 Git 重建 | 必带 `webui-cosyvoice3.patch`、`frontend-wetext-local.patch` |
 | `tools\miniconda3\envs\cosyvoice` | conda 环境**不保证跨机可用** | 目标机按第 4 章重建，勿直接拷贝 |
 | `tools\ffmpeg\bin` | 可重下 | 可带 |
 | `outputs\` | — | 按需 |
@@ -723,7 +737,7 @@ Select-String -Path "$ROOT\webui.err.log" -Pattern 'Traceback|get .* inference r
 ### 8.4 升级模型或代码
 
 1. `git -C CosyVoice pull`；
-2. **重新应用补丁**：`git apply local\webui-cosyvoice3.patch`（新版本可能有冲突，需手工合并）；
+2. **重新应用补丁**：`git apply local\patches\webui-cosyvoice3.patch`、`git apply local\patches\frontend-wetext-local.patch`（新版本可能有冲突，需手工合并）；
 3. 若换模型版本，用 `local\start-webui.ps1 -ModelDir <新路径>` 或设置 `$env:COSYVOICE_MODEL`；
 4. 清空 `outputs\` 后跑 5.2 冒烟测试。
 
@@ -735,7 +749,7 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv -l 
 
 正常常驻约 3.3 GB。超过 7 GB 会开始 OOM，检查是否误开了 fp16 + vLLM（后者需 14 GB，本机禁用）。
 
-本分支默认启用显存换出后，空闲时（默认 60 秒）PyTorch 已分配显存会降到接近 0，整卡占用也会减少约 2.7 GB；详见下一节。
+本分支默认**不**自动换出显存；只有显式设置 `-OffloadIdle <秒>`（或 `COSYVOICE_OFFLOAD_IDLE`）为正数时，空闲达到该阈值才会把 PyTorch 已分配显存降到接近 0，整卡占用也会减少约 2.7 GB；详见下一节。
 
 ### 8.6 显存换出与游戏保护
 
@@ -743,7 +757,7 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv -l 
 
 | 行为 | 默认 | 自定义 |
 |---|---|---|
-| 空闲自动换出 | 60 秒 | `-OffloadIdle <秒>` 或 `COSYVOICE_OFFLOAD_IDLE`；`0` 关闭 |
+| 空闲自动换出 | 关闭（0） | 设为正数启用：`-OffloadIdle <秒>` 或 `COSYVOICE_OFFLOAD_IDLE` |
 | 全屏游戏保护 | 开启 | `-AvoidGaming 0` 或 `COSYVOICE_AVOID_GAMING=0` 关闭 |
 | 手动换出 | `POST /api/offload` 或 WebUI「释放显存」按钮 | 进行中的请求结束前会等待，忙时返回 409 |
 | 手动加载 | 下一次合成自动加载，或 `POST /api/load` | 游戏保护生效时需 `?force=true` |
@@ -755,7 +769,7 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv -l 
 自检：
 
 ```powershell
-# 空闲 60s 后应看到 state=offloaded、loaded=false
+# 以 -OffloadIdle 60 启动时，空闲 60s 后应看到 state=offloaded、loaded=false
 Invoke-RestMethod http://127.0.0.1:50000/api/health | Select-Object -ExpandProperty offload
 
 # 手动换出 / 加载
@@ -770,32 +784,29 @@ Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/load
 
 ## 9. 已知问题与排查
 
-### 9.1 文本前端缺失（数字/英文不规整）⚠️ 未完全解决
+### 9.1 文本前端（wetext）资源
 
-**现象**：日志出现 `no frontend is avaliable`，`tts.frontend.text_frontend` 为空字符串。
-
-**原因**：`wetext` 首次使用时从 ModelScope 拉取中文 FST 资源（`zh/tn/tagger.fst` 等），本机请求被 ModelScope 反滥用机制拦截：
+**已处理**：`local\download-model.ps1` 会把 `pengzhendong/wetext` 的中英文 tn 资源下载到 `<BASE>\models\wetext\`；`start-webui.ps1` 发现资源完整时设置 `COSYVOICE_WETEXT_DIR`，`cosyvoice/cli/frontend.py` 直接从本地 FST 文件初始化，启动过程不再访问 ModelScope。启动日志应出现：
 
 ```
-{"Code":10013201001,"Message":"操作过于频繁，请稍后再试!"}
+INFO use wetext frontend (local: <BASE>\models\wetext)
 ```
 
-缓存目录 `~\.cache\modelscope\hub\pengzhendong\wetext\` 只有英文资源，缺 `zh\`。
+本地资源目录至少需要 4 个文件：
 
-**影响**：数字、日期、单位、英文缩写不做正则化，直接进 tokenizer。实测 `88.5元` 被处理成 `88。5元`，数字不会被读成中文。
-
-**缓解**（按推荐顺序）：
-
-1. **输入侧规避**：把数字、日期手写成汉字——"2026年12月11日"写成"二零二六年十二月十一日"，"88.5元"写成"八十八点五元"。这是当前最可靠的做法。
-2. **等限流解除后重试下载**（间隔 ≥10 分钟），并验证：
-
-```powershell
-& $py -c "from wetext import Normalizer; n=Normalizer(lang='zh', operator='tn'); print(n.normalize('2026年12月11日'))"
+```
+models\wetext\
+├─ zh\tn\tagger.fst
+├─ zh\tn\verbalizer.fst
+├─ en\tn\tagger.fst
+└─ en\tn\verbalizer.fst
 ```
 
-3. **手工放置资源**：将 `zh/tn/tagger.fst`、`zh/tn/verbalizer.fst` 放到
-   `C:\Users\<用户>\.cache\modelscope\hub\pengzhendong\wetext\zh\tn\`。
-4. **登录 ModelScope 后重试**：`modelscope login --token <你的token>`。
+如果日志显示 `no frontend is avaliable`，或回退到 `use wetext frontend`（在线）：
+
+1. 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File local\download-model.ps1` 补齐资源；
+2. 确认 `$env:COSYVOICE_WETEXT_DIR`（若设置）指向上述目录；
+3. 资源缺失时会保持上游行为，从 ModelScope 在线拉取，可能被限流。临时规避可把数字/日期手写成汉字，或按上面 4 个文件手动补齐。
 
 ### 9.2 流式输出一卡一卡
 
@@ -893,9 +904,9 @@ Available providers: 'AzureExecutionProvider, CPUExecutionProvider'
 
 **处理**：`webui.py` 顶部已固定为 `torch → onnxruntime → gradio`。自己写脚本时也要遵守，或在 `import gradio` 之前先 `import onnxruntime`。另外需把 `torch/lib` 加入 DLL 搜索路径（`os.add_dll_directory`），否则 GPU provider 找不到 cuDNN。
 
-## 10. 补丁清单（webui.py）
+## 10. 补丁清单（webui.py / frontend.py）
 
-本地对官方 `webui.py` 共 75 行新增、13 行修改，全部在 `local\webui-cosyvoice3.patch`。
+本地对官方 `webui.py` 的全部改动在 `local\patches\webui-cosyvoice3.patch`；`cosyvoice\cli\frontend.py` 仅新增本地 wetext 资源解析，改动在 `local\patches\frontend-wetext-local.patch`。
 
 ### 10.1 修复自然语言控制（必须）
 
@@ -937,7 +948,7 @@ Available providers: 'AzureExecutionProvider, CPUExecutionProvider'
 - **模型许可**：代码 Apache-2.0；权重为 bilibili/通义 Model Use License，**可商用但有限制条款**，商用前须逐条核对原文。
 - **声音权**：克隆他人声音须取得明确授权。国内《民法典》第 1023 条保护自然人声音权益，参照肖像权处理。
 - **生成内容标识**：按《互联网信息服务深度合成管理规定》，对外发布的合成语音应显著标识，不得用于伪造他人言论。
-- **数据边界**：全部推理在本地完成，音频不出本机；仅 `wetext` 首次运行会向 ModelScope 请求资源文件。
+- **数据边界**：全部推理在本地完成，音频不出本机；文本前端 FST 资源也改为本地 `models\wetext` 加载，运行期不再访问 ModelScope（仅首次运行 `download-model.ps1` 下载资源时联网）。
 - **服务暴露**：WebUI 默认监听 `0.0.0.0`（官方代码如此）。若不需要局域网访问，建议改为 `127.0.0.1`，避免无鉴权接口被内网滥用。
 
 ---
@@ -949,8 +960,10 @@ Available providers: 'AzureExecutionProvider, CPUExecutionProvider'
 | `local\start-webui.bat` / `.ps1` | 启动器，处理编码/PATH/ffmpeg |
 | `local\test-tts.py` | 冒烟测试 + Python 示例 |
 | `local\requirements-win.txt` | 改造后依赖清单（35 项） |
-| `local\download-model.ps1` | 增量下载权重，逐文件校验 |
-| `local\webui-cosyvoice3.patch` | webui.py 全部补丁 |
+| `local\download-model.ps1` | 增量下载权重与 wetext 本地资源，逐文件校验 |
+| `local\add-defender-exclusions.ps1` | 添加 Windows Defender 排除（需管理员） |
+| `local\patches\webui-cosyvoice3.patch` | webui.py 全部补丁 |
+| `local\patches\frontend-wetext-local.patch` | frontend.py 本地 wetext 补丁 |
 | `local\test-webui-http.py` | Gradio HTTP API 端到端测试 |
 | `local\test-save-spk.py` | 音色保存/复用测试 |
 | `local\test-instruct.py` | 三种 instruct 指令验证 |

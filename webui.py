@@ -340,7 +340,7 @@ if __name__ == '__main__':
     parser.add_argument('--offload-idle',
                         type=float,
                         default=None,
-                        help='空闲多少秒后把模型换出到内存；0 关闭空闲换出，默认 60（或环境变量 COSYVOICE_OFFLOAD_IDLE）')
+                        help='空闲多少秒后把模型换出到内存；0 关闭空闲换出，默认 0（或环境变量 COSYVOICE_OFFLOAD_IDLE）')
     parser.add_argument('--avoid-gaming',
                         type=int,
                         default=None,
@@ -348,7 +348,7 @@ if __name__ == '__main__':
                         help='检测到全屏游戏时换出并暂停加载，默认 1（或环境变量 COSYVOICE_AVOID_GAMING=0/1）')
     args = parser.parse_args()
     if args.offload_idle is None:
-        args.offload_idle = _env_float('COSYVOICE_OFFLOAD_IDLE', 60.0)
+        args.offload_idle = _env_float('COSYVOICE_OFFLOAD_IDLE', 0.0)
     if args.avoid_gaming is None:
         args.avoid_gaming = _env_int('COSYVOICE_AVOID_GAMING', 1)
     # fp16 必须同时开启 autocast，否则 fp32 特征与 fp16 权重 matmul 会 dtype 不匹配
@@ -363,7 +363,8 @@ if __name__ == '__main__':
 
     offloader = install_offload(cosyvoice, idle_seconds=args.offload_idle,
                                 avoid_gaming=bool(args.avoid_gaming))
-    logging.info('显存换出已启用: 空闲 %.0fs 后释放，游戏保护=%s', args.offload_idle,
+    logging.info('显存换出已启用: %s，游戏保护=%s',
+                 ('空闲 %.0fs 后释放' % args.offload_idle) if args.offload_idle > 0 else '空闲自动换出已关闭',
                  '开' if args.avoid_gaming else '关')
 
     sft_spk = cosyvoice.list_available_spks()

@@ -5,7 +5,7 @@
 onnxruntime CUDA 会话默认常驻显存。打游戏时这些显存会被白白占着，因此这里
 提供一套换出机制：
 
-* 空闲超过 ``idle_seconds`` 后，自动把模型与相关张量搬到 CPU 并释放显存；
+* 空闲超过 ``idle_seconds`` 后，自动把模型与相关张量搬到 CPU 并释放显存（默认 0，即关闭空闲自动换出）；
 * 下一次合成请求到来时，自动搬回 GPU，请求结束后继续按空闲时间换出；
 * 检测到 Windows 全屏游戏时立即换出，并在游戏结束前拒绝加载（可通过参数关闭）；
 * 提供手动换出/加载接口，WebUI 与 HTTP API 都能使用。
@@ -287,7 +287,7 @@ class OffloadManager:
 
     def __init__(self,
                  cosyvoice,
-                 idle_seconds=60.0,
+                 idle_seconds=0.0,
                  avoid_gaming=True,
                  poll_seconds=2.0,
                  log=None):
@@ -325,8 +325,9 @@ class OffloadManager:
                                         name="cosyvoice-offload", daemon=True)
         self._thread.start()
         self._log.info(
-            "offload: idle=%.0fs, gaming_guard=%s, state=%s",
-            self.idle_seconds, self.avoid_gaming, self._state)
+            "offload: idle=%s, gaming_guard=%s, state=%s",
+            "%.0fs" % self.idle_seconds if self.idle_seconds > 0 else "disabled",
+            self.avoid_gaming, self._state)
 
     # -- 基本信息 ---------------------------------------------------------
     def _is_on_cuda(self):
@@ -685,7 +686,7 @@ class OffloadManager:
             setattr(self.cosyvoice, name, wrapper)
 
 
-def install_offload(cosyvoice, idle_seconds=60.0, avoid_gaming=True, poll_seconds=2.0):
+def install_offload(cosyvoice, idle_seconds=0.0, avoid_gaming=True, poll_seconds=2.0):
     """在 AutoModel 实例上安装换出管理，返回 OffloadManager。"""
     existing = getattr(cosyvoice, "_offload_manager", None)
     if existing is not None:

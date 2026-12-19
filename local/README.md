@@ -2,12 +2,11 @@
 
 本目录属于分支 **`penguindiy/local`**，在官方 [QwenAudio/CosyVoice](https://github.com/QwenAudio/CosyVoice)（原 FunAudioLLM/CosyVoice）基础上，提供一套可直接在 Windows + 50 系显卡跑起来的部署资产。
 
-上游代码保持原样，本分支的全部改动集中在两处：
+上游推理内核尽量保持原样，本分支的改动集中在三处：
 
 1. **`webui.py`**（仓库根目录）— 修复与增强（含显存换出接入），详见 [`patches/webui-cosyvoice3.patch`](patches/webui-cosyvoice3.patch)；
-2. **`local/`**（本目录）— 依赖清单、下载与启动脚本、验证脚本、部署文档，以及显存换出管理 `offload.py`。
-
-推理内核（`cosyvoice/` 包）**未做任何修改**。
+2. **`local/`**（本目录）— 依赖清单、下载与启动脚本、验证脚本、部署文档，以及显存换出管理 `offload.py`；
+3. **`cosyvoice/cli/frontend.py`** — 仅新增本地 wetext 资源解析：存在本地资源时直接从 FST 初始化，缺失时保持上游的 ModelScope 行为，详见 [`patches/frontend-wetext-local.patch`](patches/frontend-wetext-local.patch)。
 
 ## 快速开始
 
@@ -19,7 +18,7 @@ git submodule update --init --recursive
 
 # 2. 按 local/DEPLOY.md 第 4 章安装 Python 环境与依赖
 
-# 3. 下载权重（约 5.05 GB，跳过 4 GB 用不到的文件）
+# 3. 下载权重与 wetext 文本前端资源（权重约 5.05 GB + 资源约 13 MB）
 powershell -NoProfile -ExecutionPolicy Bypass -File local\download-model.ps1
 
 # 4. 启动（默认 fp16 权重，显存约 1.7 GB）
@@ -36,8 +35,9 @@ local\start-webui.bat
 |---|---|
 | `DEPLOY.md` | 完整部署文档（环境、步骤、验证、运维、排障） |
 | `requirements-win.txt` | 改造后的依赖清单（去掉 torch 锁定等 11 项） |
-| `download-model.ps1` | 增量下载权重，逐文件校验字节数 |
-| `start-webui.ps1` / `.bat` | 启动器，自动定位 python / 模型 / ffmpeg |
+| `download-model.ps1` | 增量下载权重与 wetext 本地资源，逐文件校验字节数 |
+| `start-webui.ps1` / `.bat` | 启动器，自动定位 python / 模型 / wetext / ffmpeg |
+| `add-defender-exclusions.ps1` | 添加 conda 环境、模型、torch、wetext 的 Windows Defender 排除（需管理员） |
 | `test-tts.py` | 冒烟测试：加载模型 + 零样本克隆一句 |
 | `test-instruct.py` | 验证方言 / 情感 / 语速指令 |
 | `test-save-spk.py` | 验证音色保存与复用 |
@@ -51,25 +51,26 @@ local\start-webui.bat
 | `bench-stream.py` | 流式分块节奏基准（判断播放会不会断流） |
 | `_env.py` | 共享路径解析（`COSYVOICE_ROOT` / `COSYVOICE_MODEL` 可覆盖） |
 | `half.py` | 把 llm/flow/hift 权重转 fp16（真省显存，非 autocast） |
-| `offload.py` | 显存/内存换出管理：空闲自动换出、全屏游戏保护、手动换出/加载 |
+| `offload.py` | 显存/内存换出管理：可选的空闲自动换出、全屏游戏保护、手动换出/加载 |
 | `patches/webui-cosyvoice3.patch` | `webui.py` 全部改动的补丁留档 |
+| `patches/frontend-wetext-local.patch` | `cosyvoice/cli/frontend.py` 本地 wetext 加载改动的补丁留档 |
 
 ## 显存换出（打游戏时释放显卡）
 
-默认启动后模型常驻显存约 1.7 GB（fp16）。为了打游戏时不占显卡，本分支新增了两层自动保护：
+默认启动后模型常驻显存约 1.7 GB（fp16）。为了打游戏时不占显卡，本分支提供手动换出与自动保护；**空闲自动换出默认关闭**，避免隔一段时间使用就要重新搬运模型：
 
-- **空闲换出**：默认空闲 `60s` 后，把 `llm` / `flow` / `hift`、前端 `spk2info` 张量以及 speech tokenizer 的 onnxruntime CUDA 会话一起搬到内存并释放显存；下一次合成请求会自动搬回。WebUI 顶部有「释放显存 / 加载到显存 / 刷新显存状态」按钮，状态也会在 `/api/health` 的 `offload` 字段中返回。
+- **空闲换出（可选，默认关闭）**：只有把 `-OffloadIdle` 或 `COSYVOICE_OFFLOAD_IDLE` 设为正数时才启用；达到空闲秒数后，把 `llm` / `flow` / `hift`、前端 `spk2info` 张量以及 speech tokenizer 的 onnxruntime CUDA 会话一起搬到内存并释放显存，下一次合成请求会自动搬回。WebUI 顶部有「释放显存 / 加载到显存 / 刷新显存状态」按钮，状态也会在 `/api/health` 的 `offload` 字段中返回。
 - **游戏保护**：Windows 下检测到前台全屏窗口（排除终端/浏览器/播放器等常见非游戏程序）时立即换出，并在游戏退出前拒绝加载，避免合成请求重新抢占显卡。普通最大化窗口、窗口化游戏不会触发。
 
 ```powershell
-# 空闲 300s 才换出，关闭游戏保护
-local\start-webui.ps1 -OffloadIdle 300 -AvoidGaming 0
+# 可选：空闲 300s 后才换出
+local\start-webui.ps1 -OffloadIdle 300
 
-# 启动时立即释放显存（关闭空闲自动换出，只保留手动/游戏保护）
-local\start-webui.ps1 -OffloadIdle 0
+# 关闭全屏游戏保护（手动换出仍可用）
+local\start-webui.ps1 -AvoidGaming 0
 ```
 
-对应的环境变量是 `COSYVOICE_OFFLOAD_IDLE`（默认 `60`，`0` 关闭空闲换出）和 `COSYVOICE_AVOID_GAMING`（默认 `1`）。也可以手动调用 API：
+对应的环境变量是 `COSYVOICE_OFFLOAD_IDLE`（默认 `0`，即关闭空闲换出；设为正数启用）和 `COSYVOICE_AVOID_GAMING`（默认 `1`）。也可以手动调用 API：
 
 ```powershell
 Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/offload   # 立即释放显存
@@ -90,6 +91,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/load      # 立即搬�
 <BASE>\
 ├─ CosyVoice\        <- 本仓库（local\ 的上一级）
 ├─ models\Fun-CosyVoice3-0.5B\
+├─ models\wetext\
 ├─ outputs\
 └─ tools\
    ├─ miniconda3\envs\cosyvoice\python.exe
@@ -100,9 +102,10 @@ Invoke-RestMethod -Method Post http://127.0.0.1:50000/api/load      # 立即搬�
 |---|---|---|
 | `COSYVOICE_PY` | python.exe 路径 | `<BASE>\tools\...\python.exe` |
 | `COSYVOICE_MODEL` | 模型目录 | `<BASE>\models\Fun-CosyVoice3-0.5B` |
+| `COSYVOICE_WETEXT_DIR` | wetext 文本前端资源目录（中文/英文 FST 文件） | `<BASE>\models\wetext` |
 | `COSYVOICE_ROOT` | 部署根目录 | 仓库的上一级 |
 | `COSYVOICE_FFMPEG` | ffmpeg bin 目录 | `<BASE>\tools\ffmpeg\bin` |
-| `COSYVOICE_OFFLOAD_IDLE` | 空闲多少秒后换出显存；`0` 关闭空闲换出 | `60` |
+| `COSYVOICE_OFFLOAD_IDLE` | 空闲多少秒后换出显存；`0` 关闭空闲换出 | `0` |
 | `COSYVOICE_AVOID_GAMING` | 全屏游戏保护开关（`1` 开 / `0` 关） | `1` |
 
 若把仓库单独放在别处（如 `D:\src\CosyVoice`），显式指定即可：
@@ -162,19 +165,26 @@ curl -N -X POST http://127.0.0.1:50000/api/tts \
 | 6 | `--dtype fp16/fp32`：默认 fp16，权重转半精度（峰值显存 1.71 GB，RTF 0.78） | 性能 |
 | 7 | 固定 `torch → onnxruntime → gradio` 导入顺序 + `add_dll_directory` | 修 bug：否则 onnxruntime-gpu 导入崩溃 |
 | 8 | WebUI 首页右上角增加「API 测试台 →」入口 | 易用性：一键跳转 `/api/tester` |
-| 9 | 接入 `offload.py`：空闲自动换出、全屏游戏保护、手动换出/加载按钮与 API；新增 `--offload-idle` / `--avoid-gaming` | 新功能：打游戏时释放显存 |
+| 9 | 接入 `offload.py`：可选空闲自动换出（`--offload-idle` 默认 0，即关闭）、全屏游戏保护、手动换出/加载按钮与 API；新增 `--avoid-gaming` | 新功能：打游戏时释放显存 |
 
 补丁可独立重放：
 
 ```powershell
 git apply local\patches\webui-cosyvoice3.patch
+git apply local\patches\frontend-wetext-local.patch
 ```
+
+## cosyvoice/cli/frontend.py 改了什么
+
+| 改动 | 性质 |
+|---|---|
+| wetext 初始化优先读取本地 `models\wetext`（或 `COSYVOICE_WETEXT_DIR`）的中英文 FST 文件，只有本地资源缺失时才回退到上游的 ModelScope 在线拉取 | 启动不再联网查询/下载文本前端资源；本地资源存在时行为与上游一致 |
 
 ## 与上游的差异一览
 
 | 层面 | 差异 |
 |---|---|
-| 代码 | `webui.py` + `local/offload.py`（含新 API 与 WebUI 控件），`cosyvoice/` 未改 |
+| 代码 | `webui.py` + `local/offload.py`（含新 API 与 WebUI 控件）+ `cosyvoice/cli/frontend.py`（仅本地 wetext 资源解析） |
 | 依赖 | 42 → 32 项：torch 改 cu128、去掉 tensorrt/deepspeed/onnxruntime-gpu、whisper 单独装 |
 | 模型文件 | 19 → 13 个（9.08 → 5.05 GB） |
 | 环境 | 多要求 ffmpeg（含 ffprobe），用于流式播放 |
@@ -184,7 +194,7 @@ git apply local\patches\webui-cosyvoice3.patch
 
 ## 已知限制
 
-- **文本前端可能缺失**：`wetext` 的中文 FST 资源需从 ModelScope 拉取，被限流时数字/英文不会规整。缓解办法见 `DEPLOY.md` 9.1。
+- **文本前端资源**：`download-model.ps1` 会把 wetext 中英文 FST 资源下载到 `models\wetext`，启动时默认不再访问 ModelScope；若本地资源不完整则回退到在线拉取（被限流时数字/英文不会规整）。排查办法见 `DEPLOY.md` 9.1。
 - **流式会卡顿**：本机 RTF ≈ 0.93，余量小。短文本建议关掉流式，长文本建议句子级流水线（见 9.2）。
 - **无内置预置音色**：必须先复刻并保存一个音色，才会出现在「预训练音色」列表里。
 - **显存换出后的首次请求会变慢**：模型要重新搬回显卡；游戏保护只识别全屏游戏，窗口化游戏需手动换出。释放后仍保留约 200 MB CUDA 上下文。

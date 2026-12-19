@@ -27,6 +27,29 @@ from cosyvoice.utils.file_utils import logging, load_wav
 from cosyvoice.utils.frontend_utils import contains_chinese, replace_blank, replace_corner_mark, remove_bracket, spell_out_number, split_paragraph, is_only_punctuation
 
 
+_WETEXT_REQUIRED = (
+    os.path.join("zh", "tn", "tagger.fst"),
+    os.path.join("zh", "tn", "verbalizer.fst"),
+    os.path.join("en", "tn", "tagger.fst"),
+    os.path.join("en", "tn", "verbalizer.fst"),
+)
+
+
+def _resolve_wetext_model_dir():
+    """Return a local wetext model directory, or None to fall back to ModelScope."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    base_dir = os.environ.get("COSYVOICE_ROOT") or os.path.dirname(repo_root)
+    candidates = [
+        os.environ.get("COSYVOICE_WETEXT_DIR"),
+        os.path.join(base_dir, "models", "wetext"),
+        os.path.join(repo_root, "pretrained_models", "wetext"),
+    ]
+    for candidate in candidates:
+        if candidate and all(os.path.isfile(os.path.join(candidate, rel)) for rel in _WETEXT_REQUIRED):
+            return candidate
+    return None
+
+
 class CosyVoiceFrontEnd:
 
     def __init__(self,
@@ -66,10 +89,24 @@ class CosyVoiceFrontEnd:
             try:
                 from wetext import Normalizer as ZhNormalizer
                 from wetext import Normalizer as EnNormalizer
-                self.zh_tn_model = ZhNormalizer(remove_erhua=False)
-                self.en_tn_model = EnNormalizer()
-                self.text_frontend = 'wetext'
-                logging.info('use wetext frontend')
+                wetext_dir = _resolve_wetext_model_dir()
+                if wetext_dir:
+                    # 资源已下载到本地：直接从 FST 文件初始化，不访问 ModelScope。
+                    self.zh_tn_model = ZhNormalizer(
+                        tagger_path=os.path.join(wetext_dir, 'zh', 'tn', 'tagger.fst'),
+                        verbalizer_path=os.path.join(wetext_dir, 'zh', 'tn', 'verbalizer.fst'),
+                        lang='zh', operator='tn')
+                    self.en_tn_model = EnNormalizer(
+                        tagger_path=os.path.join(wetext_dir, 'en', 'tn', 'tagger.fst'),
+                        verbalizer_path=os.path.join(wetext_dir, 'en', 'tn', 'verbalizer.fst'),
+                        lang='en', operator='tn')
+                    self.text_frontend = 'wetext'
+                    logging.info('use wetext frontend (local: %s)', wetext_dir)
+                else:
+                    self.zh_tn_model = ZhNormalizer(remove_erhua=False)
+                    self.en_tn_model = EnNormalizer()
+                    self.text_frontend = 'wetext'
+                    logging.info('use wetext frontend')
             except:
                 self.text_frontend = ''
                 logging.info('no frontend is avaliable')

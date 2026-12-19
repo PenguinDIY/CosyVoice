@@ -4,7 +4,7 @@
 用法：
     python local/test-offload.py [--url http://127.0.0.1:50000] [--voice my_voice]
 
-要求服务以本分支启动（默认已启用换出，空闲阈值参见启动参数）。
+要求服务已启用显存换出管理（`/api/health` 有 `offload` 字段；空闲自动换出默认关闭，不影响本测试）。
 脚本不会修改服务配置，测完把模型留在换出状态。
 """
 import argparse
