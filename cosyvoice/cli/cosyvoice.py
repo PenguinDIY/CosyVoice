@@ -16,12 +16,17 @@ import time
 from typing import Generator
 from tqdm import tqdm
 from hyperpyyaml import load_hyperpyyaml
-from modelscope import snapshot_download
 import torch
 from cosyvoice.cli.frontend import CosyVoiceFrontEnd
 from cosyvoice.cli.model import CosyVoiceModel, CosyVoice2Model, CosyVoice3Model
 from cosyvoice.utils.file_utils import logging
 from cosyvoice.utils.class_utils import get_model_type
+
+
+def snapshot_download(model_dir):
+    # Loading an existing local model must not initialize the download SDK.
+    from modelscope import snapshot_download as download
+    return download(model_dir)
 
 
 class CosyVoice:
@@ -196,8 +201,25 @@ class CosyVoice3(CosyVoice2):
         hyper_yaml_path = '{}/cosyvoice3.yaml'.format(model_dir)
         if not os.path.exists(hyper_yaml_path):
             raise ValueError('{} not found!'.format(hyper_yaml_path))
-        with open(hyper_yaml_path, 'r') as f:
-            configs = load_hyperpyyaml(f, overrides={'qwen_pretrain_path': os.path.join(model_dir, 'CosyVoice-BlankEN')})
+        overrides = {'qwen_pretrain_path': os.path.join(model_dir, 'CosyVoice-BlankEN')}
+        self.weight_cache = None
+        policy = os.getenv('COSYVOICE_FP16_CACHE', 'auto').lower()
+        if fp16 and torch.cuda.is_available() and not (load_trt or load_vllm) and policy in ('auto', 'rebuild'):
+            configs = None
+            try:
+                from cosyvoice.cli.weight_cache import load_inference_weights
+                # Skip the training discriminator, not the inference generator.
+                with open(hyper_yaml_path, encoding='utf-8') as f:
+                    configs = load_hyperpyyaml(f, overrides={**overrides, 'hifigan': None,
+                        'llm': {'llm': {'empty_weights': True}}}, overrides_must_match=False)
+                self.weight_cache = load_inference_weights(model_dir, configs, rebuild=policy == 'rebuild')
+                logging.info('FP16 inference cache: %s', self.weight_cache)
+            except Exception as exc:
+                logging.warning('FP16 cache unavailable, loading original model: %s', exc)
+                configs = None
+        if not self.weight_cache:
+            with open(hyper_yaml_path, encoding='utf-8') as f:
+                configs = load_hyperpyyaml(f, overrides=overrides)
         assert get_model_type(configs) == CosyVoice3Model, 'do not use {} for CosyVoice3 initialization!'.format(model_dir)
         self.frontend = CosyVoiceFrontEnd(configs['get_tokenizer'],
                                           configs['feat_extractor'],
@@ -210,9 +232,14 @@ class CosyVoice3(CosyVoice2):
             load_trt, fp16 = False, False
             logging.warning('no cuda device, set load_trt/fp16 to False')
         self.model = CosyVoice3Model(configs['llm'], configs['flow'], configs['hift'], fp16)
-        self.model.load('{}/llm.pt'.format(model_dir),
-                        '{}/flow.pt'.format(model_dir),
-                        '{}/hift.pt'.format(model_dir))
+        if self.weight_cache:
+            for name in ('llm', 'flow', 'hift'):
+                configs[name].to(self.model.device)
+            self.model.llm.llm.model.tie_weights()
+        else:
+            self.model.load('{}/llm.pt'.format(model_dir),
+                            '{}/flow.pt'.format(model_dir),
+                            '{}/hift.pt'.format(model_dir))
         if load_vllm:
             self.model.load_vllm('{}/vllm'.format(model_dir))
         if load_trt:

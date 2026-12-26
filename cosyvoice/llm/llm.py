@@ -225,9 +225,18 @@ class TransformerLM(torch.nn.Module):
 
 
 class Qwen2Encoder(torch.nn.Module):
-    def __init__(self, pretrain_path):
+    def __init__(self, pretrain_path, empty_weights=False):
         super().__init__()
-        self.model = Qwen2ForCausalLM.from_pretrained(pretrain_path)
+        if not empty_weights:
+            self.model = Qwen2ForCausalLM.from_pretrained(pretrain_path)
+            return
+        from transformers import Qwen2Config
+        config = Qwen2Config.from_pretrained(pretrain_path, local_files_only=True)
+        with torch.device('meta'):
+            self.model = Qwen2ForCausalLM(config)
+        # RoPE frequencies are nonpersistent, hence absent from the checkpoint.
+        rotary = self.model.model.rotary_emb
+        self.model.model.rotary_emb = type(rotary)(config=config, device=torch.device('cpu'))
 
     def forward(self, xs: torch.Tensor, xs_lens: torch.Tensor):
         T = xs.size(1)

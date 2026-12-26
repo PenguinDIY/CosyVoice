@@ -414,7 +414,7 @@ if __name__ == '__main__':
     # fp16 必须同时开启 autocast，否则 fp32 特征与 fp16 权重 matmul 会 dtype 不匹配
     cosyvoice = AutoModel(model_dir=args.model_dir, fp16=(args.dtype == 'fp16'))
     _mark_startup('model')
-    if args.dtype == 'fp16':
+    if args.dtype == 'fp16' and torch.cuda.is_available() and not getattr(cosyvoice, 'weight_cache', None):
         try:
             from half import to_half
             done = to_half(cosyvoice)
@@ -437,7 +437,8 @@ if __name__ == '__main__':
     sft_spk = cosyvoice.list_available_spks()
     if sft_spk and _env_int('COSYVOICE_WARMUP', 1) and not offloader.is_paused():
         try:
-            for _ in cosyvoice.inference_zero_shot('你好。', '', '', zero_shot_spk_id=sft_spk[0]):
+            # Warm the real decoder, Flow and vocoder, not a full greeting.
+            for _ in cosyvoice.inference_zero_shot('好。', '', '', zero_shot_spk_id=sft_spk[0]):
                 pass
         except Exception:
             logging.exception('语音预热失败，继续启动服务')

@@ -213,6 +213,7 @@ def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
             "formats": ["wav", "pcm"],
             "offload": offload,
             "startup_ms": startup_ms if startup_ms is not None else {"total": 0},
+            "weight_cache": vars(cosyvoice).get('weight_cache'),
         }
 
     @app.post("/api/offload", tags=["offload"], summary="立即释放显存（模型搬到内存）")

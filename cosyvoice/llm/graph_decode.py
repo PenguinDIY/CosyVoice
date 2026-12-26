@@ -23,7 +23,8 @@ class DecodeGraph:
         if stream == torch.cuda.default_stream(example.device):
             raise RuntimeError('graph capture requires a non-default stream')
         with torch.autocast('cuda', enabled=False):
-            for _ in range(3):
+            # Dynamic prefill has already initialized the backbone kernels.
+            for _ in range(2):
                 self._step()
             with torch.cuda.graph(self.graph, stream=stream):
                 self.output = self._step()
