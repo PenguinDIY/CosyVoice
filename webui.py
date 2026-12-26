@@ -361,6 +361,10 @@ if __name__ == '__main__':
         except Exception as exc:                                  # noqa: BLE001
             logging.warning('半精度转换失败，回退 fp32 权重: %s', exc)
 
+    if args.dtype == 'fp16' and _env_int('COSYVOICE_CUDA_GRAPH', 1):
+        from cosyvoice.llm.graph_decode import GraphPool
+        cosyvoice.model.llm.decode_graph = GraphPool()
+
     offloader = install_offload(cosyvoice, idle_seconds=args.offload_idle,
                                 avoid_gaming=bool(args.avoid_gaming))
     logging.info('显存换出已启用: %s，游戏保护=%s',

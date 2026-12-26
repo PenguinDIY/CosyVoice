@@ -12,6 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from contextlib import nullcontext
 import os, queue
 import random
 import time
@@ -533,20 +534,35 @@ class Qwen2LM(TransformerLM):
             with self.lock:
                 self.vllm_output_queue.pop(uuid)
         else:
+            if max_len <= 0:
+                return
+            # No padding in batch-one synthesis. Skip the unused vocabulary
+            # projection, intermediate hidden states and triangular mask.
+            backbone = self.llm.model.model
+            prefill = backbone(inputs_embeds=lm_input, use_cache=True, return_dict=True)
+            cache = prefill.past_key_values
+            y_pred = prefill.last_hidden_state
+            pool = getattr(self, 'decode_graph', None)
+            lease = pool.lease(backbone, lm_input, cache, max_len) if pool else nullcontext()
             out_tokens = []
-            cache = None
-            for i in range(max_len):
-                y_pred, cache = self.llm.forward_one_step(lm_input,
-                                                          masks=torch.tril(torch.ones((1, lm_input.shape[1], lm_input.shape[1]), device=lm_input.device)).to(torch.bool),
-                                                          cache=cache)
-                logp = self.llm_decoder(y_pred[:, -1]).log_softmax(dim=-1)
-                top_ids = self.sampling_ids(logp.squeeze(dim=0), out_tokens, sampling, ignore_eos=True if i < min_len else False)
-                if top_ids in self.stop_token_ids:
-                    break
-                # in stream mode, yield token one by one
-                yield top_ids
-                out_tokens.append(top_ids)
-                lm_input = self.speech_embedding.weight[top_ids].reshape(1, 1, -1)
+            with lease as graph:
+                if graph is not None:
+                    del prefill, cache
+                for i in range(max_len):
+                    if i:
+                        if graph is not None:
+                            y_pred = graph.decode(lm_input)
+                        else:
+                            step = backbone(inputs_embeds=lm_input, past_key_values=cache,
+                                            use_cache=True, return_dict=True)
+                            y_pred, cache = step.last_hidden_state, step.past_key_values
+                    logp = self.llm_decoder(y_pred[:, -1]).log_softmax(dim=-1)
+                    top_ids = self.sampling_ids(logp.squeeze(0), out_tokens, sampling, ignore_eos=i < min_len)
+                    if top_ids in self.stop_token_ids:
+                        break
+                    yield top_ids
+                    out_tokens.append(top_ids)
+                    lm_input = self.speech_embedding.weight[top_ids].reshape(1, 1, -1)
 
     @torch.inference_mode()
     def inference_bistream(

@@ -548,6 +548,11 @@ class OffloadManager:
             except Exception:                                      # noqa: BLE001
                 pass
         self._clear_sessions()
+        # Captured kernels refer to the old weight addresses; recapture lazily
+        # after reload rather than replaying against stale CUDA pointers.
+        graph_pool = getattr(getattr(self.inner, 'llm', None), 'decode_graph', None)
+        if graph_pool is not None:
+            graph_pool.clear()
         for name in _MODEL_MODULES:
             module = getattr(self.inner, name, None)
             if module is not None:
