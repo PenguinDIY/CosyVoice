@@ -137,7 +137,8 @@ def init_weights(m, mean=0.0, std=0.01):
 # Repetition Aware Sampling in VALL-E 2
 def ras_sampling(weighted_scores, decoded_tokens, sampling, top_p=0.8, top_k=25, win_size=10, tau_r=0.1):
     top_ids = nucleus_sampling(weighted_scores, top_p=top_p, top_k=top_k)
-    rep_num = (torch.tensor(decoded_tokens[-win_size:]).to(weighted_scores.device) == top_ids).sum().item()
+    # Decoding already stores Python ints. No host -> device -> host round trip.
+    rep_num = decoded_tokens[-win_size:].count(top_ids)
     if rep_num >= win_size * tau_r:
         weighted_scores[top_ids] = -float('inf')
         top_ids = random_sampling(weighted_scores, decoded_tokens, sampling)
@@ -145,21 +146,12 @@ def ras_sampling(weighted_scores, decoded_tokens, sampling, top_p=0.8, top_k=25,
 
 
 def nucleus_sampling(weighted_scores, top_p=0.8, top_k=25):
-    prob, indices = [], []
-    cum_prob = 0.0
-    sorted_value, sorted_idx = weighted_scores.softmax(dim=0).sort(descending=True, stable=True)
-    for i in range(len(sorted_idx)):
-        # sampling both top-p and numbers.
-        if cum_prob < top_p and len(prob) < top_k:
-            cum_prob += sorted_value[i]
-            prob.append(sorted_value[i])
-            indices.append(sorted_idx[i])
-        else:
-            break
-    prob = torch.tensor(prob).to(weighted_scores)
-    indices = torch.tensor(indices, dtype=torch.long).to(weighted_scores.device)
-    top_ids = indices[prob.multinomial(1, replacement=True)].item()
-    return top_ids
+    # Retain the token crossing top_p; avoid a host sync per candidate.
+    values, indices = weighted_scores.softmax(dim=0).sort(descending=True, stable=True)
+    prob = values[:top_k]
+    preceding = torch.nn.functional.pad(prob[:-1].cumsum(0), (1, 0))
+    prob = prob.masked_fill(preceding >= top_p, 0)
+    return indices[prob.multinomial(1, replacement=True)].item()
 
 
 def random_sampling(weighted_scores, decoded_tokens, sampling):

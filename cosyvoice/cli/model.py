@@ -12,6 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import logging
 import os
 from typing import Generator
 import torch
@@ -98,7 +99,7 @@ class CosyVoiceModel:
         input_names = ["x", "mask", "mu", "cond"]
         return {'min_shape': min_shape, 'opt_shape': opt_shape, 'max_shape': max_shape, 'input_names': input_names}
 
-    def llm_job(self, text, prompt_text, llm_prompt_speech_token, llm_embedding, uuid):
+    def llm_job(self, text, prompt_text, llm_prompt_speech_token, llm_embedding, uuid, ready=None):
         cur_silent_token_num, max_silent_token_num = 0, 5
         with self.llm_context, torch.cuda.amp.autocast(self.fp16 is True and hasattr(self.llm, 'vllm') is False):
             if isinstance(text, Generator):
@@ -126,6 +127,8 @@ class CosyVoiceModel:
                 else:
                     cur_silent_token_num = 0
                 self.tts_speech_token_dict[uuid].append(i)
+                if ready is not None:
+                    ready.set()
         self.llm_end_dict[uuid] = True
 
     def vc_job(self, source_speech_token, uuid):
@@ -335,63 +338,74 @@ class CosyVoice2Model(CosyVoiceModel):
         with self.lock:
             self.tts_speech_token_dict[this_uuid], self.llm_end_dict[this_uuid] = [], False
             self.hift_cache_dict[this_uuid] = None
-        if source_speech_token.shape[1] == 0:
-            p = threading.Thread(target=self.llm_job, args=(text, prompt_text, llm_prompt_speech_token, llm_embedding, this_uuid))
-        else:
-            p = threading.Thread(target=self.vc_job, args=(source_speech_token, this_uuid))
-        p.start()
-        if stream is True:
-            token_offset = 0
-            prompt_token_pad = int(np.ceil(flow_prompt_speech_token.shape[1] / self.token_hop_len) * self.token_hop_len - flow_prompt_speech_token.shape[1])
+        # Per-request state: never grow the model's initial hop across calls.
+        ready = threading.Event()
+        finished = threading.Event()
+        errors = []
+        start = time.perf_counter()
+        decode_seconds = acoustic_seconds = 0.0
+        first = None
+
+        def produce():
+            nonlocal decode_seconds
+            try:
+                if source_speech_token.shape[1] == 0:
+                    self.llm_job(text, prompt_text, llm_prompt_speech_token, llm_embedding,
+                                 this_uuid, ready if stream else None)
+                else:
+                    self.vc_job(source_speech_token, this_uuid)
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                decode_seconds = time.perf_counter() - start
+                finished.set()
+                ready.set()
+
+        worker = threading.Thread(target=produce)
+        offset = 0
+        hop = self.token_hop_len
+        pad = -flow_prompt_speech_token.shape[1] % hop
+        try:
+            worker.start()
             while True:
-                time.sleep(0.1)
-                this_token_hop_len = self.token_hop_len + prompt_token_pad if token_offset == 0 else self.token_hop_len
-                if len(self.tts_speech_token_dict[this_uuid]) - token_offset >= this_token_hop_len + self.flow.pre_lookahead_len:
-                    this_tts_speech_token = torch.tensor(self.tts_speech_token_dict[this_uuid][:token_offset + this_token_hop_len + self.flow.pre_lookahead_len]).unsqueeze(dim=0)
-                    this_tts_speech = self.token2wav(token=this_tts_speech_token,
-                                                     prompt_token=flow_prompt_speech_token,
-                                                     prompt_feat=prompt_speech_feat,
-                                                     embedding=flow_embedding,
-                                                     token_offset=token_offset,
-                                                     uuid=this_uuid,
-                                                     stream=stream,
-                                                     finalize=False)
-                    token_offset += this_token_hop_len
-                    self.token_hop_len = min(self.token_max_hop_len, self.token_hop_len * self.stream_scale_factor)
-                    yield {'tts_speech': this_tts_speech.cpu()}
-                if self.llm_end_dict[this_uuid] is True and len(self.tts_speech_token_dict[this_uuid]) - token_offset < this_token_hop_len + self.flow.pre_lookahead_len:
+                # Clear before checking the predicate to avoid lost notifications.
+                ready.clear()
+                done = finished.is_set()
+                if errors:
+                    raise errors[0]
+                tokens = self.tts_speech_token_dict[this_uuid]
+                step = hop + (pad if offset == 0 else 0)
+                limit = offset + step + self.flow.pre_lookahead_len if stream else 0
+                partial = stream and len(tokens) >= limit
+                if not partial and not done:
+                    ready.wait()
+                    continue
+                before = time.perf_counter()
+                speech = self.token2wav(
+                    token=torch.tensor(tokens[:limit] if partial else tokens).unsqueeze(0),
+                    prompt_token=flow_prompt_speech_token, prompt_feat=prompt_speech_feat,
+                    embedding=flow_embedding, token_offset=offset, uuid=this_uuid,
+                    stream=partial, finalize=not partial, speed=1.0 if stream else speed).cpu()
+                acoustic_seconds += time.perf_counter() - before
+                if speech.numel():
+                    if first is None:
+                        first = time.perf_counter() - start
+                    yield {'tts_speech': speech}
+                if not partial:
                     break
-            p.join()
-            # deal with remain tokens, make sure inference remain token len equals token_hop_len when cache_speech is not None
-            this_tts_speech_token = torch.tensor(self.tts_speech_token_dict[this_uuid]).unsqueeze(dim=0)
-            this_tts_speech = self.token2wav(token=this_tts_speech_token,
-                                             prompt_token=flow_prompt_speech_token,
-                                             prompt_feat=prompt_speech_feat,
-                                             embedding=flow_embedding,
-                                             token_offset=token_offset,
-                                             uuid=this_uuid,
-                                             finalize=True)
-            yield {'tts_speech': this_tts_speech.cpu()}
-        else:
-            # deal with all tokens
-            p.join()
-            this_tts_speech_token = torch.tensor(self.tts_speech_token_dict[this_uuid]).unsqueeze(dim=0)
-            this_tts_speech = self.token2wav(token=this_tts_speech_token,
-                                             prompt_token=flow_prompt_speech_token,
-                                             prompt_feat=prompt_speech_feat,
-                                             embedding=flow_embedding,
-                                             token_offset=0,
-                                             uuid=this_uuid,
-                                             finalize=True,
-                                             speed=speed)
-            yield {'tts_speech': this_tts_speech.cpu()}
-        with self.lock:
-            self.tts_speech_token_dict.pop(this_uuid)
-            self.llm_end_dict.pop(this_uuid)
-            self.hift_cache_dict.pop(this_uuid)
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            torch.cuda.current_stream().synchronize()
+                offset += step
+                hop = min(self.token_max_hop_len, hop * self.stream_scale_factor)
+        finally:
+            if worker.ident is not None:
+                worker.join()
+            with self.lock:
+                count = len(self.tts_speech_token_dict.pop(this_uuid))
+                self.llm_end_dict.pop(this_uuid)
+                self.hift_cache_dict.pop(this_uuid)
+            # CPU audio is already materialized. Keep allocator blocks for the
+            # next clip; the offloader releases them when moving weights to CPU.
+            logging.info('tts_timing stream=%s tokens=%d decode_s=%.3f acoustic_s=%.3f first_s=%.3f wall_s=%.3f',
+                         stream, count, decode_seconds, acoustic_seconds, first or 0, time.perf_counter() - start)
 
 
 class CosyVoice3Model(CosyVoice2Model):

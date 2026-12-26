@@ -368,6 +368,12 @@ if __name__ == '__main__':
                  '开' if args.avoid_gaming else '关')
 
     sft_spk = cosyvoice.list_available_spks()
+    if sft_spk and _env_int('COSYVOICE_WARMUP', 1) and not offloader.is_paused():
+        try:
+            for _ in cosyvoice.inference_zero_shot('你好。', '', '', zero_shot_spk_id=sft_spk[0]):
+                pass
+        except Exception:
+            logging.exception('语音预热失败，继续启动服务')
     if len(sft_spk) == 0:
         sft_spk = ['']
     prompt_sr = 16000
