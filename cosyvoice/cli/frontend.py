@@ -15,15 +15,11 @@ from functools import partial
 from threading import Lock
 from typing import Generator
 import json
-import onnxruntime
 import torch
 import numpy as np
-import whisper
 from typing import Callable
-import torchaudio.compliance.kaldi as kaldi
 import os
 import re
-import inflect
 from cosyvoice.utils.file_utils import logging, load_wav
 from cosyvoice.utils.frontend_utils import contains_chinese, replace_blank, replace_corner_mark, remove_bracket, spell_out_number, split_paragraph, is_only_punctuation
 
@@ -74,7 +70,7 @@ class CosyVoiceFrontEnd:
         else:
             self.spk2info = {}
         self.allowed_special = allowed_special
-        self.inflect_parser = inflect.engine()
+        self.inflect_parser = None
         # NOTE compatible when no text frontend tool is avaliable
         try:
             import ttsfrd
@@ -113,6 +109,7 @@ class CosyVoiceFrontEnd:
 
     @staticmethod
     def _new_session(model_path, provider):
+        import onnxruntime
         option = onnxruntime.SessionOptions()
         option.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         option.intra_op_num_threads = 1
@@ -155,6 +152,7 @@ class CosyVoiceFrontEnd:
     def _extract_speech_token(self, prompt_wav):
         speech = load_wav(prompt_wav, 16000)
         assert speech.shape[1] / 16000 <= 30, 'do not support extract speech token for audio longer than 30s'
+        import whisper
         feat = whisper.log_mel_spectrogram(speech, n_mels=128)
         session = self._get_speech_tokenizer_session()
         inputs = session.get_inputs()
@@ -166,6 +164,7 @@ class CosyVoiceFrontEnd:
 
     def _extract_spk_embedding(self, prompt_wav):
         speech = load_wav(prompt_wav, 16000)
+        import torchaudio.compliance.kaldi as kaldi
         feat = kaldi.fbank(speech,
                            num_mel_bins=80,
                            dither=0,
@@ -212,7 +211,11 @@ class CosyVoiceFrontEnd:
             else:
                 if self.text_frontend == 'wetext':
                     text = self.en_tn_model.normalize(text)
-                text = spell_out_number(text, self.inflect_parser)
+                if any(c.isdigit() for c in text):
+                    if self.inflect_parser is None:
+                        import inflect
+                        self.inflect_parser = inflect.engine()
+                    text = spell_out_number(text, self.inflect_parser)
                 texts = list(split_paragraph(text, partial(self.tokenizer.encode, allowed_special=self.allowed_special), "en", token_max_n=80,
                                              token_min_n=60, merge_len=20, comma_split=False))
         texts = [i for i in texts if not is_only_punctuation(i)]

@@ -153,7 +153,7 @@ class SpeechRequest(BaseModel):
     stream: bool = False
 
 
-def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
+def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None, *, runtime=False):
     sample_rate = cosyvoice.sample_rate
 
     def _infer(fn, *args, **kwargs):
@@ -167,7 +167,7 @@ def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
 
     app.description = (app.description or "") + (
         "\n\n**浏览器 API 测试台：** [打开 /api/tester](/api/tester)"
-        " · 支持健康检查、音色、上传参考音频、OpenAI 兼容与流式播放。"
+        + (" · 参考音频请在独立 Studio 中处理。" if runtime else " · 支持健康检查、音色、上传参考音频、OpenAI 兼容与流式播放。")
     )
 
     def voices():
@@ -204,6 +204,7 @@ def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
         loaded = bool(offload["loaded"]) if offload is not None else bool(torch.cuda.is_available())
         return {
             "status": "ok",
+            "mode": "runtime" if runtime else "full",
             "model_dir": model_dir,
             "sample_rate": sample_rate,
             "voices": voices(),
@@ -269,6 +270,7 @@ def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
 
     @app.post(
         "/api/tts/upload",
+        include_in_schema=not runtime,
         tags=["tts"],
         responses={200: {"content": {"audio/wav": {}, "audio/L16": {}}}},
         summary="临时上传参考音频合成（支持流式）",
@@ -283,6 +285,8 @@ def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
         format: str = Form("wav", description="wav | pcm"),
         stream: bool = Form(False, description="true 时边生成边推"),
     ):
+        if runtime:
+            raise HTTPException(409, detail="轻量服务只接收已提取的音色。请打开音色工作室，或使用完整 WebUI 启动方式。")
         text = (text or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="text 不能为空")

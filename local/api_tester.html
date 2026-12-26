@@ -1643,7 +1643,15 @@
       if (!data) throw new Error("健康检查返回的不是 JSON");
       state.online = true;
       state.health = data;
-      setPill("online", "服务在线");
+      const runtime = data.mode === 'runtime';
+      $('#tab-upload').style.display = runtime ? 'none' : '';
+      if (runtime && state.activeTab === 'upload') setTab('saved');
+      const studioLink = $('.top-actions a[href="/"]');
+      if (studioLink) studioLink.style.display = runtime ? 'none' : '';
+      const notice = $('#voiceEmptyNotice span');
+      notice.textContent = runtime ? '还没有已保存音色。请在 SoulMate → 模块管理 → 合成中打开 Studio 并保存音色。' : '还没有已保存音色。请在 WebUI 保存音色或切换到临时参考音频。';
+      $('.hero-copy p').textContent = runtime ? '轻量合成服务：可测试已保存音色、流式 PCM 和 OpenAI 兼容接口。上传参考音频和创建音色请在独立 Studio 中操作。' : '支持已保存音色、临时参考音频、流式 PCM 和 OpenAI 兼容接口。';
+      setPill("online", runtime ? "Runtime 在线" : "服务在线");
       renderHealth(data);
       if (Array.isArray(data.voices)) applyVoices(data.voices);
       el.healthSub.textContent = "GET /api/health · " + fmtMs(duration);

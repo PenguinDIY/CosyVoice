@@ -191,9 +191,23 @@ class CosyVoice2(CosyVoice):
                 start_time = time.time()
 
 
+def _inference_yaml(path):
+    """Keep original YAML tags and references without constructing the training pipeline."""
+    import yaml
+    with open(path, encoding='utf-8') as stream:
+        root = yaml.compose(stream, Loader=yaml.SafeLoader)
+    keep = {'sample_rate', 'llm_input_size', 'llm_output_size', 'spk_embed_dim', 'qwen_pretrain_path',
+            'token_frame_rate', 'token_mel_ratio', 'chunk_size', 'num_decoding_left_chunks',
+            'llm', 'flow', 'hift', 'get_tokenizer', 'allowed_special'}
+    root.value = [(key, value) for key, value in root.value
+                  if key.value in keep or key.value.startswith('__set_seed')]
+    return yaml.serialize(root)
+
+
 class CosyVoice3(CosyVoice2):
 
-    def __init__(self, model_dir, load_trt=False, load_vllm=False, fp16=False, trt_concurrent=1):
+    def __init__(self, model_dir, load_trt=False, load_vllm=False, fp16=False, trt_concurrent=1,
+                 runtime_only=False, voice_path=None):
         self.model_dir = model_dir
         self.fp16 = fp16
         if not os.path.exists(model_dir):
@@ -202,6 +216,16 @@ class CosyVoice3(CosyVoice2):
         if not os.path.exists(hyper_yaml_path):
             raise ValueError('{} not found!'.format(hyper_yaml_path))
         overrides = {'qwen_pretrain_path': os.path.join(model_dir, 'CosyVoice-BlankEN')}
+        def build_configs(options):
+            if runtime_only:
+                try:
+                    return load_hyperpyyaml(_inference_yaml(hyper_yaml_path), overrides=options,
+                                            overrides_must_match=False)
+                except Exception as exc:
+                    logging.warning('Custom model needs full YAML; retrying with original config: %s', exc)
+            with open(hyper_yaml_path, encoding='utf-8') as f:
+                return load_hyperpyyaml(f, overrides=options, overrides_must_match=False)
+
         self.weight_cache = None
         policy = os.getenv('COSYVOICE_FP16_CACHE', 'auto').lower()
         if fp16 and torch.cuda.is_available() and not (load_trt or load_vllm) and policy in ('auto', 'rebuild'):
@@ -209,23 +233,20 @@ class CosyVoice3(CosyVoice2):
             try:
                 from cosyvoice.cli.weight_cache import load_inference_weights
                 # Skip the training discriminator, not the inference generator.
-                with open(hyper_yaml_path, encoding='utf-8') as f:
-                    configs = load_hyperpyyaml(f, overrides={**overrides, 'hifigan': None,
-                        'llm': {'llm': {'empty_weights': True}}}, overrides_must_match=False)
+                configs = build_configs({**overrides, 'hifigan': None, 'llm': {'llm': {'empty_weights': True}}})
                 self.weight_cache = load_inference_weights(model_dir, configs, rebuild=policy == 'rebuild')
                 logging.info('FP16 inference cache: %s', self.weight_cache)
             except Exception as exc:
                 logging.warning('FP16 cache unavailable, loading original model: %s', exc)
                 configs = None
         if not self.weight_cache:
-            with open(hyper_yaml_path, encoding='utf-8') as f:
-                configs = load_hyperpyyaml(f, overrides=overrides)
+            configs = build_configs(overrides)
         assert get_model_type(configs) == CosyVoice3Model, 'do not use {} for CosyVoice3 initialization!'.format(model_dir)
         self.frontend = CosyVoiceFrontEnd(configs['get_tokenizer'],
-                                          configs['feat_extractor'],
+                                          None if runtime_only else configs['feat_extractor'],
                                           '{}/campplus.onnx'.format(model_dir),
                                           '{}/speech_tokenizer_v3.onnx'.format(model_dir),
-                                          '{}/spk2info.pt'.format(model_dir),
+                                          voice_path or '{}/spk2info.pt'.format(model_dir),
                                           configs['allowed_special'])
         self.sample_rate = configs['sample_rate']
         if torch.cuda.is_available() is False and (load_trt is True or fp16 is True):

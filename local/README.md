@@ -8,6 +8,22 @@
 2. **`local/`**（本目录）— 依赖清单、下载与启动脚本、验证脚本、部署文档，以及显存换出管理 `offload.py`；
 3. **`cosyvoice/cli/frontend.py`** — 仅新增本地 wetext 资源解析：存在本地资源时直接从 FST 初始化，缺失时保持上游的 ModelScope 行为，详见 [`patches/frontend-wetext-local.patch`](patches/frontend-wetext-local.patch)。
 
+## 分离启动（Fun-CosyVoice3-0.5B）
+
+在项目根目录运行以下命令。日常使用只需要第一条，第二条按需在另一个窗口执行。
+
+```powershell
+.\local\start-runtime.ps1 -Port 50000
+.\local\start-studio.ps1 -Port 50060 -RuntimeUrl http://127.0.0.1:50000 -IdleSeconds 600
+```
+
+- **Runtime** 仅在本机回环地址提供合成、健康检查、音色列表、显存管理和 API 测试台。沿用已保存音色、FP16 缓存、CUDA Graph 和真实预热，不构造音频特征提取器或加载 Gradio。`/api/health` 的 `mode` 为 `runtime`。`-VoiceFile` 可指定单独目录中的 `spk2info.pt`。
+- **Studio** 打开 <http://127.0.0.1:50060/>，上传或录制已获授权的参考音频，填写逐字稿。可临时试听、跨语种、使用指令或保存音色。同名覆盖须再输入一次名称。仅首次提取时加载参考前端，合成通过本机 Runtime 完成。空闲默认 10 分钟自动退出，`-IdleSeconds 0` 禁用；关闭浏览器不等于退出进程。SoulMate 的「模块管理 → 合成」可单独启停 Studio、刷新列表和试听。
+- **共享音色库**：仅 Runtime 写入音色文件。Studio 传递 safetensors 特征，不传模型路径或序列化 Python 对象；临时试听不入库。成功保存后立即发布到运行中的合成服务，不必重启。不要同时启动多个写入同一音色库的进程。两端须使用相同模型版本；仅供受信任的本机用户使用，不要反向代理内部控制和音色写入接口。
+- **Full**：保留以下原有入口和 `/api/tts/upload`。Runtime 不接收原始参考音频，该接口返回 409；需要现有上传 API 或独立一体式界面时，请用 Full 代替 Runtime，不要让两个入口争用同一端口。
+
+在 CosyVoice 环境执行 `python local/test_studio.py`；设置 `COSYVOICE_SPLIT_SMOKE=1` 后运行 `python local/test_split_services.py` 可在临时端口和临时音色库中完成真实双进程验证。
+
 ## 快速开始
 
 ```powershell

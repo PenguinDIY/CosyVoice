@@ -1,4 +1,3 @@
-import onnxruntime
 import torch, random
 import os
 import torchaudio.compliance.kaldi as kaldi
@@ -7,6 +6,7 @@ import torchaudio.compliance.kaldi as kaldi
 class SpeechTokenExtractor():
     def __init__(self, model_path):
         self.local_rank = int(os.environ.get("LOCAL_RANK", 0))
+        import onnxruntime
         option = onnxruntime.SessionOptions()
         option.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         option.intra_op_num_threads = 1
@@ -25,6 +25,7 @@ class SpeechTokenExtractor():
 
 class EmbeddingExtractor():
     def __init__(self, model_path):
+        import onnxruntime
         option = onnxruntime.SessionOptions()
         option.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         option.intra_op_num_threads = 1

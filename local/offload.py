@@ -44,6 +44,7 @@ _CACHE_DICTS = (
 _WRAPPED_METHODS = (
     "inference_sft",
     "inference_zero_shot",
+    "inference_features",
     "inference_cross_lingual",
     "inference_instruct",
     "inference_instruct2",
@@ -437,6 +438,11 @@ class OffloadManager:
             self._last_used = time.monotonic()
 
     # -- 手动操作 ---------------------------------------------------------
+    def replace_voices(self, voices):
+        """Publish a whole voice snapshot without racing a RAM/GPU transition."""
+        with self._transition_lock:
+            self.frontend.spk2info = _move_value(voices, self.inner.device)
+
     def load(self, force=False):
         with self._transition_lock:
             if not force:
