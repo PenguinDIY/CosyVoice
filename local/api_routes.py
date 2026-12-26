@@ -153,7 +153,7 @@ class SpeechRequest(BaseModel):
     stream: bool = False
 
 
-def mount_api(app, cosyvoice, model_dir="", offloader=None):
+def mount_api(app, cosyvoice, model_dir="", offloader=None, startup_ms=None):
     sample_rate = cosyvoice.sample_rate
 
     def _infer(fn, *args, **kwargs):
@@ -212,6 +212,7 @@ def mount_api(app, cosyvoice, model_dir="", offloader=None):
             "streaming": True,
             "formats": ["wav", "pcm"],
             "offload": offload,
+            "startup_ms": startup_ms if startup_ms is not None else {"total": 0},
         }
 
     @app.post("/api/offload", tags=["offload"], summary="立即释放显存（模型搬到内存）")

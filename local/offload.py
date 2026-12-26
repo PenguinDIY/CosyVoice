@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """CosyVoice 模型显存/内存换出（offload）管理。
 
-模型（llm / flow / hift）、前端 spk2info 里的张量以及 speech tokenizer 的
-onnxruntime CUDA 会话默认常驻显存。打游戏时这些显存会被白白占着，因此这里
+模型（llm / flow / hift）、前端 spk2info 里的张量以及按需创建的 speech tokenizer
+onnxruntime CUDA 会话会占用显存。打游戏时这些显存会被白白占着，因此这里
 提供一套换出机制：
 
 * 空闲超过 ``idle_seconds`` 后，自动把模型与相关张量搬到 CPU 并释放显存（默认 0，即关闭空闲自动换出）；
@@ -26,7 +26,6 @@ import weakref
 from contextlib import nullcontext
 from datetime import datetime
 
-import onnxruntime
 import torch
 
 logger = logging.getLogger(__name__)
@@ -50,12 +49,6 @@ _WRAPPED_METHODS = (
     "inference_instruct2",
     "inference_vc",
     "add_zero_shot_spk",
-)
-# speech tokenizer 的文件名随 CosyVoice 代次变化
-_TOKENIZER_FILES = (
-    "speech_tokenizer_v3.onnx",
-    "speech_tokenizer_v2.onnx",
-    "speech_tokenizer_v1.onnx",
 )
 
 # 全屏但不是游戏的应用：命中这些进程时不触发“游戏保护”
@@ -294,7 +287,6 @@ class OffloadManager:
         self.cosyvoice = cosyvoice
         self.inner = getattr(cosyvoice, "model", cosyvoice)
         self.frontend = getattr(cosyvoice, "frontend", None)
-        self.model_dir = str(getattr(cosyvoice, "model_dir", "") or "")
         self.idle_seconds = max(0.0, float(idle_seconds))
         self.avoid_gaming = bool(avoid_gaming)
         self.poll_seconds = max(0.5, float(poll_seconds))
@@ -313,7 +305,7 @@ class OffloadManager:
 
         self._state = "loaded" if self._is_on_cuda() else "offloaded"
         self._loaded = self._is_on_cuda()
-        self._tokenizer_path = self._find_tokenizer_path()
+        self._tokenizer_path = str(getattr(self.frontend, "speech_tokenizer_model", ""))
         self._last_loaded_at = None
         self._last_offloaded_at = None
         self._last_reason = "startup"
@@ -332,22 +324,6 @@ class OffloadManager:
     # -- 基本信息 ---------------------------------------------------------
     def _is_on_cuda(self):
         return getattr(self.inner, "device", torch.device("cpu")).type == "cuda"
-
-    def _find_tokenizer_path(self):
-        for name in _TOKENIZER_FILES:
-            if self.model_dir:
-                path = os.path.join(self.model_dir, name)
-                if os.path.isfile(path):
-                    return path
-        if self.model_dir:
-            try:
-                for name in os.listdir(self.model_dir):
-                    lower = name.lower()
-                    if lower.startswith("speech_tokenizer") and lower.endswith(".onnx"):
-                        return os.path.join(self.model_dir, name)
-            except OSError:
-                pass
-        return ""
 
     def is_loaded(self):
         return self._loaded
@@ -564,8 +540,8 @@ class OffloadManager:
             spk2info = getattr(self.frontend, "spk2info", None)
             if spk2info is not None:
                 self.frontend.spk2info = _move_value(spk2info, device)
-            # 丢弃 speech tokenizer 的 CUDA ORT 会话；它本身也占显存
-            self.frontend.speech_tokenizer_session = None
+            # 换入不重建会话；下次有参考音频时由前端按实际设备创建。
+            self.frontend.release_speech_tokenizer()
         if hasattr(self.inner, "llm_context"):
             self.inner.llm_context = nullcontext()
         gc.collect()
@@ -588,24 +564,10 @@ class OffloadManager:
             spk2info = getattr(self.frontend, "spk2info", None)
             if spk2info is not None:
                 self.frontend.spk2info = _move_value(spk2info, device)
-            self._restore_tokenizer_session()
         if hasattr(self.inner, "llm_context"):
             self.inner.llm_context = torch.cuda.stream(torch.cuda.Stream(device))
         torch.cuda.synchronize()
         self._sample_vram(force=True)
-
-    def _restore_tokenizer_session(self):
-        if not self._tokenizer_path or not os.path.isfile(self._tokenizer_path):
-            raise OffloadError(
-                "找不到 speech tokenizer 模型文件（model_dir=%s），无法恢复 CUDA 会话"
-                % self.model_dir)
-        option = onnxruntime.SessionOptions()
-        option.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
-        option.intra_op_num_threads = 1
-        providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                     if torch.cuda.is_available() else ["CPUExecutionProvider"])
-        self.frontend.speech_tokenizer_session = onnxruntime.InferenceSession(
-            self._tokenizer_path, sess_options=option, providers=providers)
 
     # -- 自动换出线程 -----------------------------------------------------
     def _sample_vram(self, force=False):

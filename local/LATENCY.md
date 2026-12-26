@@ -4,6 +4,10 @@ Run `python local/test_latency.py` and `python local/bench_latency.py --voice te
 
 The WebUI warms one saved speaker on startup (disable with `COSYVOICE_WARMUP=0`). The model logs `tts_timing`: decode worker elapsed, acoustic rendering including CPU transfer, first audio and wall seconds. These overlap; wall time includes consumer delays. Each request starts with the trained hop and prompt alignment. CUDA allocator blocks stay cached between calls and are released on offload.
 
+## 服务启动
+
+`/api/health` 的 `startup_ms` 按毫秒记录 PyTorch/ONNX 导入、其余依赖、模型加载、精度和图配置、显存管理、实际预热、API 初始化及总计。模型和默认预热完成后才开始监听。已保存音色不需要初始化 CampPlus 和 Speech Tokenizer 的 ONNX 会话；首次使用参考音频时创建，换出后按需恢复。独立 Gradio 首页首次访问才加载，API 文档和测试台不会触发。使用 `python local/test_startup.py` 验证。
+
 ## Decode acceleration
 
 The FP16 WebUI enables single-token Qwen2 CUDA Graph replay by default (`COSYVOICE_CUDA_GRAPH=0` disables it). Prefill stays dynamic. One exclusive 2048-position KV buffer is reset and reseeded on each request. Oversized prompt + maximum generation length, contention, unsupported precision/backend and capture failures use eager decoding. Offload invalidates the captured graph. `python local/test_graph.py` checks isolation and fallback; add `--graph` to the benchmark to require graph use. `--trt` separately requires TensorRT and a validated local FP16 Flow plan for this GPU. It is not enabled in the server; compare quality and timing before considering it.

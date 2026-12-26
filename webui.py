@@ -11,14 +11,29 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import time
+
+_startup_begin = _stage_begin = time.perf_counter()
+startup_ms = {}
+
+
+def _mark_startup(stage):
+    global _stage_begin
+    now = time.perf_counter()
+    startup_ms[stage] = round((now - _stage_begin) * 1000, 2)
+    _stage_begin = now
+
+
 import os
 import sys
 import argparse
+import asyncio
+import importlib
+from contextlib import AsyncExitStack, asynccontextmanager
 import numpy as np
 import torch
 import torchaudio
 import random
-import librosa
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # onnxruntime-gpu 需要能找到 torch 自带的 CUDA/cuDNN DLL；
@@ -35,7 +50,7 @@ if os.name == 'nt':
 # 之后 import onnxruntime 会稳定失败（ImportError: DLL init routine failed）。
 # 顺序固定为 torch -> onnxruntime -> gradio。
 import onnxruntime  # noqa: E402  isort:skip
-import gradio as gr  # noqa: E402  isort:skip
+_mark_startup('torch_ort')
 
 sys.path.append('{}/third_party/Matcha-TTS'.format(ROOT_DIR))
 sys.path.append('{}/local'.format(ROOT_DIR))
@@ -243,7 +258,12 @@ def generate_audio(tts_text, mode_checkbox_group, sft_dropdown, prompt_text, pro
             yield (cosyvoice.sample_rate, i['tts_speech'].numpy().flatten())
 
 
-def main():
+async def _build_ui():
+    global gr
+    # 将耗时导入移出事件循环；Blocks 和队列锁必须在有事件循环的线程中创建。
+    gr = await asyncio.to_thread(importlib.import_module, 'gradio')
+    from fastapi import FastAPI
+
     with gr.Blocks() as demo:
         with gr.Row():
             with gr.Column(scale=1):
@@ -303,22 +323,61 @@ def main():
                               outputs=[audio_output])
         mode_checkbox_group.change(fn=change_instruction, inputs=[mode_checkbox_group], outputs=[instruction_text])
     demo.queue(max_size=4, default_concurrency_limit=2)
+    ui = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    return gr.mount_gradio_app(ui, demo, path="/")
 
-    # ---- 对外 HTTP API：与 WebUI 共享同一个模型实例，不额外占显存 ----
-    from fastapi import FastAPI
-    import uvicorn
+
+def create_app(cosyvoice, model_dir, offloader):
+    from fastapi import FastAPI, HTTPException
     from api_routes import mount_api
 
+    ui = None
+    ui_lock = asyncio.Lock()
+    contexts = AsyncExitStack()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with contexts:
+            yield
+
+    async def lazy_ui(scope, receive, send):
+        nonlocal ui
+        if ui is None:
+            # API 测试台的图标、错误地址等请求不能意外触发 Gradio 导入。
+            path = scope['path']
+            if path not in ('/', '/config', '/config/') and not path.startswith('/gradio_api/'):
+                if scope['type'] == 'websocket':
+                    await send({'type': 'websocket.close'})
+                    return
+                raise HTTPException(status_code=404)
+            async with ui_lock:
+                if ui is None:
+                    candidate = await _build_ui()
+                    # 父应用已经启动，必须单独进入 Gradio 的 lifespan 才会启动事件队列。
+                    await contexts.enter_async_context(candidate.router.lifespan_context(candidate))
+                    ui = candidate
+        await ui(scope, receive, send)
+
+    # 先注册 API，最后用 ASGI 兜底，保留 Gradio 的静态资源、上传、SSE 和 WebSocket。
     app = FastAPI(
+        lifespan=lifespan,
         title="Fun-CosyVoice3",
         description="Fun-CosyVoice3 TTS HTTP API（与 WebUI 同进程，共享同一模型实例）",
         docs_url="/api/docs",
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
-    mount_api(app, cosyvoice, model_dir=args.model_dir, offloader=offloader)
-    gr.mount_gradio_app(app, demo, path="/")
+    mount_api(app, cosyvoice, model_dir=model_dir, offloader=offloader, startup_ms=startup_ms)
+    app.mount('/', lazy_ui)
+    return app
 
+
+def main():
+    import uvicorn
+    app = create_app(cosyvoice, args.model_dir, offloader)
+    _mark_startup('api')
+    startup_ms['total'] = round((_stage_begin - _startup_begin) * 1000, 2)
+    logging.info('startup_ms: %s', startup_ms)
     logging.info('API docs: http://127.0.0.1:{}/api/docs'.format(args.port))
     uvicorn.run(app, host='0.0.0.0', port=args.port)
 
@@ -351,8 +410,10 @@ if __name__ == '__main__':
         args.offload_idle = _env_float('COSYVOICE_OFFLOAD_IDLE', 0.0)
     if args.avoid_gaming is None:
         args.avoid_gaming = _env_int('COSYVOICE_AVOID_GAMING', 1)
+    _mark_startup('imports')
     # fp16 必须同时开启 autocast，否则 fp32 特征与 fp16 权重 matmul 会 dtype 不匹配
     cosyvoice = AutoModel(model_dir=args.model_dir, fp16=(args.dtype == 'fp16'))
+    _mark_startup('model')
     if args.dtype == 'fp16':
         try:
             from half import to_half
@@ -365,12 +426,14 @@ if __name__ == '__main__':
         from cosyvoice.llm.graph_decode import GraphPool
         cosyvoice.model.llm.decode_graph = GraphPool()
 
+    _mark_startup('precision_graph')
     offloader = install_offload(cosyvoice, idle_seconds=args.offload_idle,
                                 avoid_gaming=bool(args.avoid_gaming))
     logging.info('显存换出已启用: %s，游戏保护=%s',
                  ('空闲 %.0fs 后释放' % args.offload_idle) if args.offload_idle > 0 else '空闲自动换出已关闭',
                  '开' if args.avoid_gaming else '关')
 
+    _mark_startup('offload')
     sft_spk = cosyvoice.list_available_spks()
     if sft_spk and _env_int('COSYVOICE_WARMUP', 1) and not offloader.is_paused():
         try:
@@ -378,6 +441,7 @@ if __name__ == '__main__':
                 pass
         except Exception:
             logging.exception('语音预热失败，继续启动服务')
+    _mark_startup('warmup')
     if len(sft_spk) == 0:
         sft_spk = ['']
     prompt_sr = 16000
